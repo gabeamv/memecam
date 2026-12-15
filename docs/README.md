@@ -32,7 +32,7 @@ The project has two goals.
 
 | Stage | Matching method | Status |
 |---|---|---|
-| 1 | Nearest-neighbour search over normalized landmark features, one reference per meme | In progress: viewer and meme library done, matching next |
+| 1 | Nearest-neighbour search over normalized landmark features, one reference per meme | In progress: viewer, meme library and matching done (the match is shown as text); overlay next |
 | 2 | Supervised classifier (scikit-learn or PyTorch) trained on several recorded examples per meme | Planned |
 
 ## Documentation
@@ -51,5 +51,5 @@ The project has two goals.
 ---
 
 *These documents describe the code as it currently is. They are updated
-whenever the code changes. The last update covers stage 1, step 2: the meme
-library.*
+whenever the code changes. The last update covers stage 1, step 3:
+matching.*

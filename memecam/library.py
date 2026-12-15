@@ -88,6 +88,7 @@ def detections_to_dict(d: Detections) -> dict:
             "landmarks": _round_list(d.pose.landmarks),
             "visibility": _round_list(d.pose.visibility),
         },
+        "image_size": None if d.image_size is None else list(d.image_size),
     }
 
 
@@ -98,11 +99,13 @@ def detections_from_dict(data: dict) -> Detections:
 
     face = data.get("face")
     pose = data.get("pose")
+    size = data.get("image_size")
     return Detections(
         face=None if face is None else Face(arr(face["landmarks"]), dict(face["blendshapes"])),
         hands=[Hand(arr(h["landmarks"]), h["handedness"], float(h["score"]))
                for h in data.get("hands", [])],
         pose=None if pose is None else Pose(arr(pose["landmarks"]), arr(pose["visibility"])),
+        image_size=None if size is None else (int(size[0]), int(size[1])),
     )
 
 
@@ -339,13 +342,19 @@ class DetectsImages(Protocol):
 
 
 def needs_detection(memes_dir: Path, meme_id: str, image_path: Path, crop: Crop | None) -> bool:
-    """True if the image was never processed, or it or its crop changed since.
+    """True if the image was never processed, or it or its crop changed since,
+    or the reference was saved in an older format.
 
     "Processed" includes "looked, found nothing": that is saved as an empty
     reference, so undetectable memes aren't re-run on every build.
     """
     data = _read_reference_file(memes_dir, meme_id, "image")
     if data is None:
+        return True
+    # Written before image sizes were recorded: the matcher needs the size,
+    # so redo it. Checking for the key (rather than a None value) means a
+    # file from the current format is never redone for this reason.
+    if "image_size" not in data:
         return True
     stored_crop = data.get("crop")
     if (None if stored_crop is None else tuple(stored_crop)) != crop:

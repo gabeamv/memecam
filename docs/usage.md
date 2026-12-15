@@ -11,10 +11,11 @@ second.
 flowchart LR
     A[Webcam] -->|BGR frame| B[Capture & mirror]
     B --> C[Landmark detection<br/>face · hands · pose]
-    C -->|Detections| D[Match against<br/>meme library<br/><i>planned</i>]
+    C -->|Detections| D[Match against<br/>meme library]
     L[(Meme library<br/>reference poses)] -.-> D
     D -->|meme + anchor| E[Warp meme onto<br/>face / hand / body<br/><i>planned</i>]
     C -->|Detections| F[Render landmarks + HUD]
+    D -->|match name, scores| F
     E --> F
     F --> G[Display window]
 ```
@@ -32,19 +33,24 @@ flowchart LR
 
    The results are packed into a single `Detections` object made of plain
    NumPy arrays.
-3. **Match** *(planned)*. The user's landmarks are turned into normalized
-   features: blendshapes for the face, and translation- and scale-invariant
-   landmarks for hands and body. They are compared with each meme's reference
-   features. The nearest meme within a distance threshold wins; otherwise no
-   meme is shown. Smoothing over recent frames stops the result from
-   flickering. In stage 2, a trained classifier replaces the single-reference
-   comparison.
+3. **Match.** Your landmarks are turned into features that don't depend on
+   where you are in the frame or how close you are to the camera:
+   - **Face:** the blendshape scores.
+   - **Hands:** points relative to the wrist, scaled by palm length.
+   - **Body:** points relative to the shoulders, scaled by shoulder width.
+
+   Each meme's reference goes through the same steps and is compared on every
+   part it has, both as it is and mirrored. The nearest meme within a distance
+   threshold wins; otherwise there is no match. Smoothing over recent frames
+   stops the result from flickering. For now the match is shown as text; step
+   4 will draw it. In stage 2, a trained classifier replaces this comparison.
 4. **Overlay** *(planned)*. The matched meme is drawn on its *anchor*, the
    user's face, hand or body. It is transformed to follow the anchor's
    position, scale and tilt, and blended so transparent areas stay
    transparent. GIFs play animated.
 5. **Render and display.** Landmarks and skeleton lines are drawn over the
-   frame, along with an FPS counter, a detection summary and a key-help line.
+   frame, along with an FPS counter, a detection summary, the current match
+   and a key-help line.
    The result is shown in an OpenCV window, and key presses are handled.
 
 ### Building the meme library
@@ -84,6 +90,34 @@ reference contains. You can set it explicitly in `memes/memes.json`.
      planned).
 
 `--force` re-detects every image meme, for example after a model update.
+
+### Tuning matching
+
+Press `m` in the app to see the three closest memes and their distances.
+Distances are scaled so that **0 means identical and about 1 means "as
+different as two unrelated memes"**. A meme farther than the threshold
+(default 0.8) never matches.
+
+- **The right meme is closest, but "match: none":** you're doing it, but not
+  closely enough for the threshold. Raise it, e.g. `--threshold 1.0`.
+- **Something matches when you're doing nothing in particular:** lower it,
+  e.g. `--threshold 0.6`.
+- **The wrong meme wins:** check the scores panel for which one beats it, and
+  look at both memes' previews.
+
+For reference: flipping each meme image and matching it against the library
+gives distances of 0.17–0.51 to itself. That is MediaPipe's own noise on the
+*same* picture, so a person copying a meme will usually land higher.
+
+After adding many memes, re-measure how far apart memes typically are:
+
+```sh
+python -m memecam.matcher
+```
+
+It prints the median distance between different memes for each part. If
+those medians have moved far from `PART_SCALES` in `memecam/matcher.py`,
+update the constants.
 
 ### Starter memes
 
@@ -140,7 +174,8 @@ python -m memecam.app
 | Option | Effect |
 |---|---|
 | `--camera N` | Use video device `N` (default `0`). Useful when virtual cameras such as OBS take index 0. |
-| `--swap-handedness` | Swap the Left/Right hand labels if they appear reversed. |
+| `--swap-handedness` | Swap the Left/Right hand labels if they appear reversed. Matching ignores these labels, so this only changes what is displayed. |
+| `--threshold X` | Distance above which nothing matches (default `0.8`; lower is stricter). See [Tuning matching](#tuning-matching). |
 | `--help` | List all options. |
 
 ### Controls
@@ -151,11 +186,17 @@ python -m memecam.app
 | `f` | Toggle face landmarks |
 | `h` | Toggle hand landmarks |
 | `p` | Toggle pose skeleton |
+| `m` | Toggle the match scores panel (off by default) |
 
 ### On-screen display
 
 - **Top left:** smoothed frames per second, and a summary such as
   `face: yes  hands: 2  pose: yes`
+- **Match line:** e.g. `match: Roll Safe (0.42)`, or `match: none`
+- **Scores panel** (`m`): the three closest memes with their distances. A
+  meme over the threshold is marked `(over 0.80)`, and one that can't match
+  at all is shown as `--  ... (can't match)`, for example a meme with a hand
+  when you aren't showing one.
 - **Hands:** white skeleton lines. Points are blue for a Left hand and orange
   for a Right hand, with a label such as `Right 0.97` under the wrist.
 - **Face:** 478 small grey points
@@ -184,14 +225,20 @@ The tests do not need a camera or model files.
 - Meme library: automatic reference extraction from images and GIFs,
   incremental rebuilds, per-meme crop and anchor settings, status table and
   annotated previews
-- Unit test suite (37 tests) covering every part that does not need a camera
+- Meme matching:
+  - Position-, size- and aspect-ratio-invariant features for face, hands and
+    body.
+  - Mirror-invariant comparison.
+  - A "no match" threshold.
+  - Smoothing and hysteresis against flicker.
+  - An on-screen match line and a scores panel.
+  - A calibration command (`python -m memecam.matcher`).
+- Unit test suite (71 tests) covering every part that does not need a camera
 
 ### Planned
 
 | Feature | Stage |
 |---|---|
-| Nearest-neighbour matching with a "no match" threshold | 1 |
-| Temporal smoothing so the meme doesn't flicker | 1 |
 | Overlay anchored to face, hand or body, following position, scale and tilt; animated GIFs | 1 |
 | Act-it-out mode: perform a meme on camera to set its reference (for cartoons and drawings) | 1 |
 | Several recorded examples per meme and a trained classifier | 2 |
@@ -222,3 +269,14 @@ camera fails to open with `CameraError`, or gives black frames. Allow it under
   machine, OpenCV's default Windows backend (MSMF) did not open the camera
   within 45 s. The app now uses DirectShow on Windows. See
   [architecture](architecture.md#design-decisions).
+- **Matching not yet tested on a live person.** It has only been checked
+  against flipped copies of the meme images (10 of 10 correct). The
+  threshold (0.8) is a starting guess until real webcam distances are
+  measured.
+- **Close pair: Leo Cheers and Something of a Scientist.** Both are mainly
+  a smile, and their faces are the closest of any two memes. The raised glass
+  (a hand) is what tells them apart, so do Leo Cheers with a hand up.
+- **Hand position relative to the face isn't compared.** Hand features
+  describe the hand's *shape*, not where it is. The body features cover some
+  of this, because wrists are measured relative to the shoulders, but "finger
+  on the temple" vs "finger in the air" is only weakly distinguished.

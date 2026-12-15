@@ -2,7 +2,7 @@
 
 This is the only module that talks to MediaPipe. Everything else in MemeCam
 works with the plain `Detections` dataclass defined here, which holds NumPy
-arrays. Gesture rules (stage 1) and the classifier (stage 2) both read
+arrays. The matcher (stage 1) and the classifier (stage 2) both read
 Detections, so they never need to know MediaPipe exists. That also makes them
 easy to test: build a Detections by hand, no camera or model required.
 
@@ -57,6 +57,10 @@ class Detections:
     face: Face | None = None
     hands: list[Hand] = field(default_factory=list)
     pose: Pose | None = None
+    # (width, height) in pixels of the image the landmarks were found in.
+    # Needed to undo normalization: on a 1200x600 image, 0.1 in x is twice
+    # as many pixels as 0.1 in y, so shapes are stretched until corrected.
+    image_size: tuple[int, int] | None = None
 
 
 # --------------------------------------------------------------------------
@@ -202,6 +206,7 @@ class Detector:
             face=self._detect_face(image, timestamp_ms),
             hands=self._detect_hands(image, timestamp_ms),
             pose=self._detect_pose(image, timestamp_ms),
+            image_size=(frame_bgr.shape[1], frame_bgr.shape[0]),
         )
 
     def _run(self, model, image: mp.Image, ts: int):

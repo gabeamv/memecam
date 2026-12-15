@@ -12,6 +12,8 @@ memecam/
 │   ├── detector.py           # MediaPipe wrapper; defines Detections
 │   ├── drawing.py            # renders Detections onto a frame
 │   ├── library.py            # meme library: settings, references, build CLI
+│   ├── features.py           # Detections -> comparable features; mirroring
+│   ├── matcher.py            # nearest-meme search, smoothing; calibration CLI
 │   └── app.py                # CLI, main loop, on-screen text, input
 ├── scripts/
 │   ├── download_models.py    # fetches the .task model files
@@ -25,7 +27,9 @@ memecam/
 │   ├── test_app.py
 │   ├── test_detector.py
 │   ├── test_drawing.py
-│   └── test_library.py
+│   ├── test_features.py
+│   ├── test_library.py
+│   └── test_matcher.py
 ├── models/                   # downloaded models (not in git)
 ├── docs/                     # this documentation
 ├── pyproject.toml            # pytest configuration
@@ -37,8 +41,6 @@ Planned additions (names may change when built):
 
 | Path | Responsibility |
 |---|---|
-| `memecam/features.py` | `Detections` to normalized feature vectors per anchor type |
-| `memecam/matcher.py` | Nearest-neighbour matching, "no match" threshold, temporal smoothing |
 | `memecam/overlay.py` | Warp and alpha-blend the meme onto its anchor; GIF frame timing |
 | act-it-out mode | Capture the user's landmarks as a meme's reference (likely a mode of `app.py`) |
 | stage 2 | Multi-example recording, classifier training and evaluation |
@@ -55,17 +57,18 @@ flowchart TD
     camera --> cv[(OpenCV VideoCapture)]
     library[library.py<br/>Meme · build_library] --> detector
     library --> drawing
-    features[features.py<br/><i>planned</i>] -.-> detector
-    matcher[matcher.py<br/><i>planned</i>] -.-> features
-    matcher -.-> library
+    features[features.py<br/>extract · mirror] --> detector
+    matcher[matcher.py<br/>Matcher · Match] --> features
+    matcher --> library
+    app --> matcher
+    app --> library
     overlay[overlay.py<br/><i>planned</i>] -.-> library
-    app -.-> matcher
-    app -.-> library
     app -.-> overlay
 ```
 
 `library.py` runs the same models on meme images that `app.py` runs on webcam
-frames, using `Detector(mode="image")`.
+frames, using `Detector(mode="image")`. `matcher.py` then compares the two
+sides with the same feature code.
 
 Dependencies only point one way, and **only `detector.py` imports
 MediaPipe**. All other modules work with the `Detections` type.
@@ -94,24 +97,41 @@ class Detections:                    # everything found in one frame
     face: Face | None = None
     hands: list[Hand] = field(default_factory=list)
     pose: Pose | None = None
+    image_size: tuple[int, int] | None = None   # (width, height) in pixels
 ```
 
+`image_size` exists because landmarks are normalized separately in x and y:
+on a 1200×600 meme, 0.1 in x is twice as many pixels as 0.1 in y. Features
+multiply x by width/height to undo that stretch (see `features.py` below).
+
 `Detections` is the **interface between perception and the rest of the
-app**. Stage 1 nearest-neighbour matching and the stage 2 classifier both take
-it as input. The planned interface:
+app**. Stage 1 nearest-neighbour matching takes it as input, and the stage 2
+classifier will too:
 
 ```python
-match(detections: Detections) -> Match | None      # None = nothing close enough
+Matcher.update(detections: Detections) -> Match | None   # None = nothing close enough
 
 @dataclass
-class Match:                 # planned
-    meme_id: str
-    anchor: str              # "face" | "hand" | "body": where to draw it
-    distance: float          # or a probability, in stage 2
+class Match:
+    meme: Meme               # includes .anchor: where to draw it (step 4)
+    distance: float          # smoothed, scaled: 0 = identical, ~1 = unrelated
+    mirrored: bool           # you match the meme's mirror image better
 ```
 
 That makes the two matchers interchangeable. They can also be tested with
 hand-built `Detections` objects, with no camera or neural network involved.
+
+### Features (`features.py`)
+
+```python
+@dataclass
+class Features:
+    face: np.ndarray | None          # (51,) blendshape scores, fixed order
+    hands: list[np.ndarray]          # each (21, 2): wrist at origin, palm length 1
+    body: np.ndarray | None          # (7, 2): nose, shoulders, elbows, wrists;
+                                     #   shoulder midpoint at origin, width 1
+    body_visible: np.ndarray | None  # (7,) bool: visibility >= 0.5
+```
 
 ### Library data (`library.py`)
 
@@ -137,8 +157,9 @@ edited by hand:
 | `crop` *(optional)* | `[left, top, right, bottom]` in [0, 1] | Use only this region, e.g. one panel of a multi-panel meme |
 
 **`memes/references/<id>.json`** holds the generated data: `{source, crop,
-face, hands, pose}`, a serialized `Detections` with coordinates rounded to 5
-decimal places. It is written compactly, because the face mesh alone is 1,434
+face, hands, pose, image_size}`, a serialized `Detections` with coordinates
+rounded to 5 decimal places. A file without the `image_size` key (the format
+before step 3) counts as out of date and is redone on the next build. It is written compactly, because the face mesh alone is 1,434
 numbers.
 
 At load time each entry becomes a `Meme`:
@@ -225,7 +246,7 @@ is fitted to the anchor's bounding box and tilt.
      `--preview` writes each meme with its reference drawn on it to
      `memes/preview/`.
 - `load_library()` reads the settings and references without running any
-  model. The app will use it at startup.
+  model. The app uses it at startup.
 - `acted` references are never overwritten by a build, because they can't be
   regenerated from the image. A reference whose `source` doesn't match the
   entry's current `source` is ignored, so switching a meme to `acted` doesn't
@@ -235,13 +256,58 @@ is fitted to the anchor's bounding box and tilt.
 - `build_library` accepts any object with a `detect(image)` method (a
   `typing.Protocol`), so tests pass in a fake detector.
 
+### `features.py`: `extract`, `mirror`
+- `extract(detections) -> Features`, built from three pure functions:
+  - `face_features`: the blendshape dict as a vector in the fixed order of
+    `BLENDSHAPES` (51 names; `_neutral` is left out). Missing names count as 0.
+  - `hand_features`: x scaled by the aspect ratio, minus the wrist, divided
+    by the wrist-to-middle-knuckle length. Returns `None` if that length is
+    ~0, and such hands are dropped.
+  - `body_features`: the 7 `BODY_POINTS`, centred on the shoulder midpoint and
+    divided by the shoulder width. Returns `None` unless both shoulders are
+    visible.
+- Rotation is kept and depth (z) is dropped (see the module docstring).
+- `mirror(features)`: x → −x (valid because the features are centred), then
+  left/right labels swap via the permutation arrays `FACE_MIRROR` (built by
+  swapping the `Left`/`Right` suffix of each blendshape name) and
+  `BODY_MIRROR`.
+
+### `matcher.py`: `Matcher`, `Match`
+- Part distances (pure functions), all root-mean-square so they don't depend
+  on how many values a part has:
+  - `face_distance`: RMS difference of blendshape scores.
+  - `hands_distance`: mean point distance under the best pairing of your
+    hands to the meme's (tries every permutation; Left/Right labels are
+    ignored). `None` if you show fewer hands than the meme has.
+  - `body_distance`: over points visible in both; `None` if fewer than 2
+    points beyond the shoulders are shared.
+- `compare(reference, live)`: the mean of the part distances, each divided by
+  `PART_SCALES[part]`.
+  - A face or hand the meme has and you don't: `None` (ruled out).
+  - A face or hand you have and the meme doesn't: counts as `EXTRA_PART`
+    (1.0).
+  - Body: compared only when both sides have it, otherwise skipped.
+- `Matcher(memes, threshold, smoothing, switch_margin)`:
+  - Precomputes each reference's features and their mirror image.
+  - `distances(d)`: stateless, the raw distance per meme, taking the closer
+    of plain and mirrored.
+  - `update(d) -> Match | None`: EMA per meme (ruled out = `RULED_OUT`,
+    3.0, which also caps outliers), then threshold and hysteresis.
+  - `ranking(n)`: the n closest memes, for the HUD.
+- `python -m memecam.matcher` measures the part scales on the current
+  library: the median distance between different memes.
+
 ### `app.py`
-- `parse_args()`: `--camera` and `--swap-handedness`
-- `main()`: loads the models, *then* opens the camera (with a progress message
-  before each step), then calls `run_loop()`
-- `run_loop()`: read, detect, `render()`, `imshow`, `waitKey`; exits on `q` or
-  when the window is closed
-- `Overlays`: toggle state, with a key-to-attribute map
+- `parse_args()`: `--camera`, `--swap-handedness` and `--threshold`
+- `main()`: loads the library and builds a `Matcher` over the ready memes,
+  loads the models, *then* opens the camera (with a progress message before
+  each step), then calls `run_loop()`
+- `run_loop()`: read, detect, `matcher.update()`, `render()`, `imshow`,
+  `waitKey`; exits on `q` or when the window is closed
+- `Overlays`: toggle state, with a key-to-attribute map (`m` toggles the
+  scores panel)
+- `match_text()` and `ranking_lines()`: the HUD's match line and scores panel
+  as plain strings, so they are testable without drawing
 - `FpsCounter`: exponential moving average of frame time; takes an injectable
   clock for testing
 - `put_outlined_text()`: readable text drawn as 8 one-pixel-offset black
@@ -255,6 +321,7 @@ sequenceDiagram
     participant C as Camera
     participant D as Detector
     participant M as MediaPipe
+    participant X as Matcher
     participant R as render
     L->>C: read()
     C-->>L: frame (BGR, mirrored)
@@ -263,7 +330,9 @@ sequenceDiagram
     D->>M: hands.detect_for_video(img, ts)
     D->>M: pose.detect_for_video(img, ts)
     D-->>L: Detections
-    L->>R: render(frame, detections, overlays, fps)
+    L->>X: update(detections)
+    X-->>L: Match | None (~0.4 ms for 10 memes)
+    L->>R: render(frame, detections, overlays, fps, match, ranking)
     L->>L: imshow + waitKey → handle key
 ```
 
@@ -283,7 +352,16 @@ sequenceDiagram
 | `crop` setting | Two of the 14 starter memes turned out to be two-panel images. Detection merged the panels (a pose skeleton spanning both) or found junk. Cropping to one panel fixed Harold; Monkey Puppet then correctly showed "nothing detected" | Automatic panel splitting (unreliable on irregular layouts) |
 | `anchor: auto` = face, then hand, then body | Most memes are about a face; photo memes usually include a face even when they also show a hand or body | Always asking the user; choosing the largest part |
 | GIFs read with OpenCV (`cv2.imread`, first frame) | Checked: the installed OpenCV reads GIFs and provides `cv2.imreadanimation` for animation | Pillow (extra dependency) |
-| *(planned)* Match against references taken from the memes, not named gestures | Adding a meme takes only a file, with no gesture vocabulary or hand-written rules to maintain; the matching is one similarity method | Hand-written rules per gesture plus a JSON gesture-to-meme map (the original plan) |
+| Match against references taken from the memes, not named gestures | Adding a meme takes only a file, with no gesture vocabulary or hand-written rules to maintain; the matching is one similarity method | Hand-written rules per gesture plus a JSON gesture-to-meme map (the original plan) |
+| Face features = blendshapes; hand and body = normalized 2D points | Blendshapes are already pose- and identity-normalized by MediaPipe. For hands and bodies there is no such score, so translation and scale are removed by hand | Raw face mesh (478 points, sensitive to head angle and face shape) |
+| Rotation kept, depth dropped | Thumbs-up and thumbs-down differ only by rotation; z is a single-image estimate, noisy on photos | Procrustes alignment (removes rotation); 3D features |
+| Image size stored in `Detections` | Normalized x and y have different units on non-square images; 13 of the 14 starter memes aren't square | Assuming square images (stretches shapes by up to 2×) |
+| Compare against the meme *and* its mirror image, keep the closer | Webcam frames are mirrored and memes aren't; which side someone uses is arbitrary. This also makes matching independent of the unverified handedness labels | Fixing one convention (wrong for half of all attempts) |
+| All parts the meme has, averaged after scaling | Roll Safe is a face *and* a raised hand; comparing only the anchor part would ignore the hand | One part per meme (its anchor) |
+| Per-part scale = median distance between different memes | Puts face, hand and body distances in one unit ("1 ≈ unrelated") using the data instead of guessing; re-measurable with `python -m memecam.matcher` | Equal weights (face distances are ~5× smaller than hand ones, so faces would be ignored); learned weights (stage 2) |
+| Extra face/hand on your side = 1.0 penalty | Found by testing: Leo Cheers (face + hand) lost to a face-only meme, because that meme was never compared on the raised hand | Ignoring extra parts (biased toward memes with fewer parts); vetoing (a stray hand in view would rule out every face meme) |
+| Missing body points = unknown, not different | Memes are cropped at the chest and webcams cut off elbows; treating hidden points as different would punish framing, not pose | Comparing all 7 points regardless of visibility |
+| EMA smoothing + hysteresis margin | EMA removes single-frame noise; the margin stops flicker between two memes at nearly the same distance | Majority vote over a window (needs a window buffer; reacts in steps); no smoothing (flickers) |
 | *(planned)* "Act it out" fallback for unreadable memes | MediaPipe is trained on photos of real people and usually fails on cartoons. Recording the user's own landmarks gives *any* meme a reference in the same feature space | Image-embedding similarity (e.g. CLIP): captures broad meaning, not precise expression or hand shape, and is far heavier to run |
 | *(planned)* Overlay on the anchor, not beside the feed | The user asked for a filter-style effect | Side-by-side panel |
 | Handedness swap as a flag, default off | The correct direction for mirrored input is not yet verified; a flag avoids hard-coding a guess | Always flipping |
@@ -306,4 +384,25 @@ sequenceDiagram
   remembering "nothing found", and protecting acted references.
 - Library previews (`--preview`) are the visual check for real memes. They
   revealed the two-panel problem, which no automated test could have caught.
-- Current suite: 37 tests in `tests/`, all passing.
+- Feature tests check the promised invariances directly. Moving or shrinking
+  a hand changes nothing, and a wide image with the aspect ratio corrected
+  equals the square original. Rotating a hand *does* change its features,
+  and mirroring twice gives back the original. Mirroring the features of a
+  pose equals the features of the mirrored image, with MediaPipe's left/right
+  labels swapped as they would be.
+- Matcher tests use made-up memes (smile, shock, a one-sided smirk) and
+  cover:
+  - nearest pick and mirrored matching;
+  - the threshold, and no person in view;
+  - hand pairing in any order, and a missing hand ruling a meme out;
+  - the extra-hand penalty, and hidden body points being ignored;
+  - a single odd frame not changing the match, a held new pose taking over,
+    and no flicker on a near tie.
+- **Real-data check (manual, not in `tests/` because it needs the models and
+  meme images):** each meme image is flipped horizontally, run through
+  MediaPipe, and given to the matcher as if it were the webcam. Every meme
+  should pick itself, flagged `mirrored`. The result is 10 of 10, at
+  distances 0.17–0.51, the detector's own noise. This check is what found the
+  extra-part bias.
+- Current suite: 71 tests in `tests/`, all passing. Floating-point
+  comparisons use `atol=1e-5`, because landmarks are float32.

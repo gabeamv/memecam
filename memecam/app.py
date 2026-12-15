@@ -1,12 +1,13 @@
-"""MemeCam main loop: webcam -> detect landmarks -> draw -> show.
+"""MemeCam main loop: webcam -> detect landmarks -> match a meme -> draw -> show.
 
 Run from the repo root:
 
     python -m memecam.app
     python -m memecam.app --camera 1          # use a different webcam
     python -m memecam.app --swap-handedness   # if Left/Right labels are backwards
+    python -m memecam.app --threshold 0.6     # stricter matching
 
-Keys: q quit | f face | h hands | p pose  (f/h/p toggle the overlays)
+Keys: q quit | f face | h hands | p pose | m match scores (all toggles)
 """
 
 from __future__ import annotations
@@ -21,20 +22,23 @@ import numpy as np
 from memecam.camera import Camera
 from memecam.detector import Detections, Detector
 from memecam.drawing import draw_detections
+from memecam.library import load_library
+from memecam.matcher import DEFAULT_THRESHOLD, RULED_OUT, Candidate, Match, Matcher
 
 WINDOW = "MemeCam"
-HELP_TEXT = "q quit | f face | h hands | p pose"
+HELP_TEXT = "q quit | f face | h hands | p pose | m match scores"
 
 
 @dataclass
 class Overlays:
-    """Which landmark overlays are switched on."""
+    """Which overlays are switched on."""
     face: bool = True
     hands: bool = True
     pose: bool = True
+    scores: bool = False  # the 3 closest memes and their distances
 
     # Key -> attribute name. Pressing the key flips that attribute.
-    KEYS = {"f": "face", "h": "hands", "p": "pose"}
+    KEYS = {"f": "face", "h": "hands", "p": "pose", "m": "scores"}
 
     def handle_key(self, key: str) -> None:
         if key in self.KEYS:
@@ -98,7 +102,33 @@ def put_outlined_text(frame: np.ndarray, text: str, origin: tuple[int, int], sca
     cv2.putText(frame, text, origin, font, scale, (255, 255, 255), thickness, cv2.LINE_AA)
 
 
-def render(frame: np.ndarray, detections: Detections, overlays: Overlays, fps: float) -> None:
+def match_text(match: Match | None) -> str:
+    if match is None:
+        return "match: none"
+    return f"match: {match.meme.name} ({match.distance:.2f})"
+
+
+def ranking_lines(ranking: list[Candidate], threshold: float) -> list[str]:
+    """e.g. ['0.42  Roll Safe', '0.91  Disaster Girl (over 0.80)', ...]"""
+    lines = []
+    for c in ranking:
+        if c.distance >= RULED_OUT:
+            lines.append(f"  --  {c.meme.name} (can't match)")
+        else:
+            note = f" (over {threshold:.2f})" if c.distance > threshold else ""
+            lines.append(f"{c.distance:.2f}  {c.meme.name}{note}")
+    return lines
+
+
+def render(
+    frame: np.ndarray,
+    detections: Detections,
+    overlays: Overlays,
+    fps: float,
+    match: Match | None = None,
+    ranking: list[Candidate] | None = None,
+    threshold: float = DEFAULT_THRESHOLD,
+) -> None:
     """Draw landmarks and the text overlay (HUD) onto the frame, in place."""
     draw_detections(
         frame, detections,
@@ -106,6 +136,10 @@ def render(frame: np.ndarray, detections: Detections, overlays: Overlays, fps: f
     )
     put_outlined_text(frame, f"{fps:4.1f} FPS", (10, 25))
     put_outlined_text(frame, status_text(detections), (10, 50))
+    put_outlined_text(frame, match_text(match), (10, 80), scale=0.8)
+    if overlays.scores and ranking:
+        for i, line in enumerate(ranking_lines(ranking, threshold)):
+            put_outlined_text(frame, line, (10, 108 + 22 * i), scale=0.5)
     put_outlined_text(frame, HELP_TEXT, (10, frame.shape[0] - 12), scale=0.45)
 
 
@@ -116,16 +150,23 @@ def parse_args() -> argparse.Namespace:
         "--swap-handedness", action="store_true",
         help="swap the Left/Right hand labels if they come out backwards",
     )
+    parser.add_argument(
+        "--threshold", type=float, default=DEFAULT_THRESHOLD,
+        help=f"match distance above which nothing matches (default {DEFAULT_THRESHOLD}); "
+             "lower is stricter",
+    )
     return parser.parse_args()
 
 
-def run_loop(cam: Camera, detector: Detector) -> None:
+def run_loop(cam: Camera, detector: Detector, matcher: Matcher) -> None:
     overlays = Overlays()
     fps = FpsCounter()
     while True:
         frame = cam.read()
         detections = detector.detect(frame)
-        render(frame, detections, overlays, fps.tick())
+        match = matcher.update(detections)
+        render(frame, detections, overlays, fps.tick(),
+               match=match, ranking=matcher.ranking(), threshold=matcher.threshold)
         cv2.imshow(WINDOW, frame)
 
         key = cv2.waitKey(1) & 0xFF  # also lets the window redraw
@@ -140,6 +181,12 @@ def run_loop(cam: Camera, detector: Detector) -> None:
 def main() -> None:
     args = parse_args()
 
+    memes = [m for m in load_library() if m.ready]
+    print(f"Loaded {len(memes)} ready memes.")
+    if not memes:
+        print("No memes to match. Run: python -m memecam.library")
+    matcher = Matcher(memes, threshold=args.threshold)
+
     # Both context managers close their resources (camera, models) on the way
     # out, whether the loop ends normally or with an exception. A separate
     # message before each step shows which one is slow if startup stalls.
@@ -148,7 +195,7 @@ def main() -> None:
         print(f"Opening camera {args.camera}...")
         with Camera(args.camera) as cam:
             print(f"Camera opened at {cam.width}x{cam.height}. Press q to quit.")
-            run_loop(cam, detector)
+            run_loop(cam, detector, matcher)
     cv2.destroyAllWindows()
 
 

@@ -233,3 +233,53 @@ the meme library, and documentation.
 
 *Outcome:* Committed the library step (code, starter-meme script, tests,
 references, docs) with the previewed message.
+
+### Session 2: 2026-12-15
+
+**30.**
+> repeat what the next stages are
+
+*Outcome:* Listed the remaining work: stage 1 steps 3–5 (matching, overlay,
+act-it-out), then stage 2 (learned matching).
+
+**31.**
+> continue with step 3
+
+*Outcome:* Inspected the stored references (all 10 photo memes have a face;
+5 have a hand; no hips visible; image size not recorded) and proposed the
+plan for matching: record image size, mirror-invariant features, per-part
+distances, EMA smoothing, an on-screen match readout for tuning.
+
+**32.**
+> go ahead with step 3
+
+*Outcome:* Built matching:
+- `Detections.image_size` (references rebuilt with it).
+- `features.py`: aspect-corrected, translation- and scale-normalized hand
+  and body points, and blendshapes for the face.
+- `matcher.py`: mirror-invariant comparison, per-part scales measured from
+  the library, threshold, EMA smoothing, hysteresis, and
+  `python -m memecam.matcher`.
+- App: a match line and an `m` scores panel.
+- 34 new tests (71 total).
+
+A real-data check (each meme flipped and matched against the library) found
+an extra-part bias: Leo Cheers lost to a face-only meme. It was fixed with
+an `EXTRA_PART` penalty, after which 10 of 10 memes match themselves.
+
+**33.**
+> what steps next
+
+*Outcome:* Listed the next steps: try matching live and tune the threshold,
+commit step 3, then step 4 (overlay), step 5 (act-it-out), stage 2.
+
+**34.**
+> what steps next
+
+*Outcome:* Interrupted before answering.
+
+**35.**
+> commit step 3
+
+*Outcome:* Committed step 3 (matching). `AGENTS.md` was left out, pending a
+decision.

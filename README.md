@@ -18,8 +18,8 @@ Early development. Built in two stages:
 
 1. **Similarity matching** (in progress): each meme carries a reference pose,
    either detected from the image or acted out by you. The closest one is
-   overlaid on you. The landmark viewer and meme library are done; matching
-   is next.
+   overlaid on you. The landmark viewer, meme library and matching are done:
+   the app names the closest meme on screen. Drawing it over you is next.
 2. **Learned matching**: a small classifier trained on several recorded
    examples per meme.
 
@@ -36,6 +36,7 @@ source .venv/bin/activate       # macOS/Linux
 pip install mediapipe opencv-python numpy pytest
 python scripts/download_models.py   # fetches ~17 MB of MediaPipe models into models/
 python scripts/download_memes.py    # fetches 14 starter meme templates into memes/
+python -m memecam.library           # finds the reference pose in each meme
 ```
 
 ## Running
@@ -44,9 +45,13 @@ python scripts/download_memes.py    # fetches 14 starter meme templates into mem
 python -m memecam.app
 ```
 
-Keys: `q` quit, `f` / `h` / `p` toggle the face / hand / pose overlays.
-Options: `--camera N` picks another webcam, `--swap-handedness` fixes backwards
-Left/Right hand labels.
+Do a meme's face or pose and its name appears as `match: ...`.
+
+Keys: `q` quit, `f` / `h` / `p` toggle the face / hand / pose overlays, `m`
+shows the three closest memes with their distances. Options: `--camera N`
+picks another webcam, `--threshold X` makes matching stricter (lower) or
+looser (higher, default 0.8), `--swap-handedness` fixes backwards Left/Right
+hand labels.
 
 ## Adding memes
 

@@ -61,10 +61,14 @@ each meme carries its own reference pose.
    `source: image|acted`, `anchor: auto|face|hand|body`, optional `crop`);
    generated references in `memes/references/<id>.json` (a serialized
    `Detections`). Detection uses `Detector(mode="image")`.
-3. **Matching** ← *next*: normalized features (face: blendshapes; hand/body:
-   landmarks made translation- and scale-invariant), nearest-neighbour search,
-   a distance threshold for "no match", temporal smoothing against flicker.
-4. **Overlay**: draw the matched meme on the anchor region, following
+3. **Matching** ✓ (`memecam/features.py`, `memecam/matcher.py`;
+   `python -m memecam.matcher` re-measures `PART_SCALES`): face =
+   51 blendshapes; hand/body = 2D points, aspect-corrected (`Detections.image_size`),
+   translation- and scale-normalized, rotation kept. Compared against each
+   meme and its mirror image; parts scaled by median between-meme distance;
+   threshold (`--threshold`, default 0.8), EMA smoothing, hysteresis. App
+   shows the match; `m` toggles a scores panel.
+4. **Overlay** ← *next*: draw the matched meme on the anchor region, following
    position, scale and tilt (similarity transform from landmarks), with alpha
    blending. GIFs play animated.
 5. **Act-it-out mode**: for memes MediaPipe can't read (cartoons, drawings,
@@ -97,6 +101,7 @@ pip install mediapipe opencv-python numpy pytest
 python scripts/download_models.py   # once; models/ is gitignored
 python scripts/download_memes.py    # once; meme images are gitignored
 python -m memecam.library --preview # build meme references; check memes/preview/
+python -m memecam.matcher           # print measured part scales for matching
 python -m memecam.app               # run the viewer
 pytest
 ```

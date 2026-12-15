@@ -56,14 +56,23 @@ midpoint for pose. Converting to pixels is a single affine scaling,
 `p = (x·W, y·H)`. Values slightly outside [0, 1] are valid: they are points
 estimated outside the frame.
 
-### 1.6 Blendshapes *(used now; the face feature space for matching)*
+The catch is that x and y are divided by *different* numbers. On a 1200×600
+image, a step of 0.1 in x is 120 px and a step of 0.1 in y is 60 px, so
+shapes in normalized space are stretched by the aspect ratio. Distances and
+angles are only meaningful after multiplying x by W/H, which makes both axes
+"fractions of the image height". That is why `Detections` carries
+`image_size` (§2.3).
+
+### 1.6 Blendshapes *(used; the face feature space for matching)*
 Blendshapes are 52 named coefficients in [0, 1] (`jawOpen`, `eyeBlinkLeft`,
 `mouthSmileRight`, `browInnerUp`, ...). They follow the facial-animation
 convention popularized by ARKit, where a face is the neutral mesh plus a
 weighted sum of basis deformations. For matching, they are an already
 **disentangled, interpretable feature space**. They describe the *expression*
 and are largely unaffected by head position, size and identity, which is
-exactly what comparing a user's face with a meme's face needs.
+exactly what comparing a user's face with a meme's face needs. The matcher
+uses 51 of them. `_neutral` is left out, because it is a catch-all "no
+expression" score rather than a muscle movement.
 
 ### 1.7 Visibility and confidence *(used)*
 Pose models predict all 33 joints even when some are out of frame, and they
@@ -78,12 +87,27 @@ mirrored. Whether MediaPipe's labels are correct for our mirrored frames will
 be checked by experiment, and `--swap-handedness` corrects them if not.
 
 This also affects matching. Meme images are *not* mirrored, but the webcam
-feed is. When you copy a pose you see in a picture, you naturally mirror it:
-you raise the hand that appears on the *same side of the screen*. In a
-mirrored feed, your pose then has the same layout in image coordinates as the
-meme's. So comparing in image space works without flipping, but the
-handedness *labels* will disagree (the meme's "Left" is your "Right"). That is
-one more reason the planned hand features ignore labels (§2.3).
+feed is. When you copy a pose from a picture, you might raise the hand on the
+same side of the *screen*, or the same anatomical hand as the person in it.
+People do both, so neither convention is right for every attempt.
+
+The matcher therefore makes matching **mirror-invariant** by comparing you
+with each meme *and* with its mirror image, and keeping the closer of the
+two. Mirroring a feature set takes two operations:
+- **Negate x.** This is valid because features are centred on an origin, so
+  a mirror about any vertical line becomes x → −x.
+- **Swap left/right labels** with a fixed permutation:
+  `mouthSmileLeft ↔ mouthSmileRight`, left shoulder ↔ right shoulder.
+  Mirroring changes *which* body part sits where, not only the coordinates.
+
+Hand points carry no left/right labels (they're numbered from thumb to
+little finger), so they only flip. As a side effect, matching never uses
+MediaPipe's handedness labels, so the open question above affects only what
+the HUD displays.
+
+This is the same idea as **test-time augmentation**: rather than make the
+features invariant to a transformation, evaluate both versions and pool the
+results (here with `min`).
 
 ### 1.8a Still images vs. video *(used)*
 The library runs the landmarkers in `IMAGE` mode, the webcam in `VIDEO`
@@ -149,51 +173,97 @@ memory traffic compared with float32, with negligible accuracy loss for
 inference. Choosing the *lite* pose model is a similar trade-off between speed
 and accuracy at the architecture level.
 
-### 2.3 Feature engineering and invariance *(planned next, stage 1)*
-For a meme to match, a user's pose has to be comparable with a reference
+### 2.3 Feature engineering and invariance *(used, stage 1)*
+For a meme to match, your pose has to be comparable with a reference
 recorded at a different position, distance and image size. Raw landmarks
-change with all of those, so each anchor type gets a normalized feature
-vector:
-- **Face:** the 52 blendshapes, which are already largely invariant (§1.6)
-- **Hand and body:** landmark coordinates with
-  - *translation invariance:* subtract a reference point (the wrist; the
-    midpoint between the hips or shoulders)
-  - *scale invariance:* divide by a reference length (e.g. wrist to middle
-    knuckle; shoulder width)
-  - *rotation invariance (optional):* align to a reference axis. Whether to
-    do this depends on whether the tilt itself carries meaning for a meme.
-  - *handedness:* mirror left hands onto right ones, so a meme matches with
-    either hand
+change with all of those. A **feature map** keeps the information that
+matters (shape) and removes the **nuisance variables** that don't (position,
+size). With one example per meme there is no data to *learn* invariances
+from, so they are built in by hand. This is classic feature engineering,
+and the job a deep network's early layers do implicitly. `features.py`
+builds:
+- **Face:** the 51 blendshapes, which MediaPipe already makes largely
+  invariant (§1.6).
+- **Hand:** 21 (x, y) points.
+  - *Aspect correction:* multiply x by W/H (§1.5).
+  - *Translation invariance:* subtract the wrist.
+  - *Scale invariance:* divide by the wrist-to-middle-knuckle length. This
+    is a palm measurement, so it hardly changes as the fingers bend, which
+    makes it a stable yardstick.
+- **Body:** nose, shoulders, elbows and wrists. The origin is the shoulder
+  midpoint and the unit is the shoulder width, plus a per-point visibility
+  mask (§2.4).
 
-Without this step, nearest-neighbour distances would measure *where you are
-standing* rather than *what you are doing*.
+Two invariances were deliberately **not** built in:
+- **Rotation** is kept, because it carries meaning: thumbs-up and
+  thumbs-down are the same shape rotated 180°. A Procrustes alignment would
+  remove rotation and make them identical.
+- **Depth (z)** is dropped. It is estimated from a single image, which is
+  noisy on photos, and noise in a feature adds to every distance.
 
-### 2.4 Nearest-neighbour matching and one-shot learning *(planned, stage 1)*
+Choosing what to be invariant to *is* the modelling decision: invariance to
+something that matters destroys information, while sensitivity to something
+that doesn't adds noise. Without this step, nearest-neighbour distances would
+measure *where you are standing* rather than *what you are doing*.
+
+### 2.4 Nearest-neighbour matching and one-shot learning *(used, stage 1)*
 Stage 1 classifies by **1-nearest-neighbour** against a library of one
 reference per meme. Every meme is its own class, and each class has exactly
 one example. That makes it a **one-shot learning** setup, and it is why adding
-a meme needs no training step.
-- **Distance metric:** Euclidean or cosine distance in the normalized
-  feature space. The choice and any per-feature weighting matter, because
-  irrelevant dimensions add noise to every distance.
-- **Comparing across anchor types:** a face distance (blendshape space) and
-  a hand distance (coordinate space) have different scales. They have to be
-  calibrated (e.g. by dividing by a typical distance per type) before
-  "nearest overall" means anything. This is an open design question.
-- **Open-set rejection:** most frames are *no* meme. A **distance
-  threshold** returns "no match" rather than forcing the nearest meme every
-  time.
-- **Cost:** a linear scan is O(N·d) per frame. With tens of memes and
-  d ≤ 99, that takes microseconds. KD-trees or approximate nearest-neighbour
+a meme needs no training step. Design points:
+
+- **Metric: root mean square (RMS).** Within a part, the distance is the RMS
+  difference: of blendshape scores, or of point positions. RMS is Euclidean
+  distance divided by √d, so it doesn't grow with the number of dimensions,
+  and it reads as "typical error per value".
+- **Calibrating across parts.**
+  - The problem: face distances come out around 0.2 and hand distances
+    around 1.0, so a raw average would let hands dominate.
+  - The fix: each part's distance is divided by its **median distance
+    between different memes**, measured on the library itself
+    (`python -m memecam.matcher`). After this, 1.0 means "as different as two
+    unrelated memes" for every part.
+  - This is a form of **feature standardization**. The difference is that
+    it standardizes by the spread *between classes*, rather than the spread
+    of all samples.
+- **Missing data.** Not every comparison has the same parts on both sides,
+  and the way each case is handled matters:
+  - The meme has a part and you don't: **ruled out**. Roll Safe needs the
+    hand.
+  - A body point hidden on either side: **ignored**. The distance is taken
+    over the points visible in both, which is *marginalizing* over unknowns
+    instead of treating them as different.
+  - You have a face or hand and the meme doesn't: a **fixed penalty** (1.0).
+    This was found by testing. Without it, the average for a face-only meme
+    covers fewer terms, and a meme scored on fewer criteria wins too easily.
+    It's a known pitfall whenever you compare averages computed over
+    *different feature subsets*.
+- **Open-set rejection.** Most frames show *no* meme. A **distance
+  threshold** (default 0.8) returns "no match" rather than forcing the
+  nearest meme every time. It's a starting guess, to be tuned live with the
+  `m` scores panel. The detector's own noise sets a floor: a meme compared
+  with its own flipped image scores 0.17–0.51.
+- **Cost.** A linear scan is O(N·d) per frame. Measured: 0.4 ms for 10 memes,
+  both mirror versions included. KD-trees or approximate nearest-neighbour
   indexes are only worth it at far larger N.
 
-### 2.5 Temporal smoothing *(planned, stage 1)*
-Matching each frame separately makes the meme flicker. Options:
-- **Majority vote** over a sliding window of the last *k* matches
-- **Hysteresis:** require a match to persist for *n* frames before
-  switching, and use a looser threshold to keep a meme than to show one
-- **Exponential moving average** of the per-meme distances (the same idea as
-  the FPS counter, §3.4)
+### 2.5 Temporal smoothing *(used, stage 1)*
+Matching each frame on its own makes the result flicker, because landmark
+noise alone moves distances by several hundredths. Two mechanisms:
+
+- **Exponential moving average of each meme's distance** (α = 0.3, the
+  same filter as the FPS counter, §3.4). One odd frame moves a meme's
+  smoothed distance by only 30% of its deviation. A pose held for a few
+  frames takes over in about 1/α ≈ 3 frames.
+  - "Ruled out" enters the average as 3.0. That keeps the arithmetic finite,
+    and it also caps outliers.
+- **Hysteresis.** The current match is kept until another meme is closer by
+  at least 0.1. Without this margin, two memes at almost the same distance
+  would swap on every frame, which is the classic problem a thermostat's
+  deadband also solves.
+
+Rejected: a majority vote over the last *k* matches. It needs a buffer, its
+output changes in steps, and it throws away *how* close each meme was.
 
 ### 2.6 Supervised learning on self-collected data (stage 2) *(planned)*
 One reference per meme cannot capture natural variation: you never make
@@ -225,7 +295,8 @@ exactly the same face twice. Stage 2 records **several examples per meme**
 
 ### 3.1 Separation of concerns and a stable interface *(used)*
 Input/output (`camera.py`), perception (`detector.py`), presentation
-(`drawing.py`, `app.py`) and the planned decision logic are separate modules.
+(`drawing.py`, `app.py`) and decision logic (`features.py`, `matcher.py`) are
+separate modules.
 `Detections` is the contract between perception and decision. It is the
 **Strategy pattern**: stage 1 nearest-neighbour matching and the stage 2
 classifier are two implementations of `Detections → Match | None`.
@@ -288,6 +359,18 @@ and compared). Two details matter:
 arrays) are kept apart. It is the same principle as keeping source and build
 output apart: people edit one, the program regenerates the other, and neither
 overwrites the other's work.
+
+### 3.8c Metamorphic testing on real data *(used)*
+There is no labelled webcam data yet, so how can the matcher be checked on
+real images? **Metamorphic testing** checks a *relation* between inputs and
+outputs instead of a known correct output. The relation used: *if a meme
+image is flipped horizontally and run through the whole pipeline, the matcher
+must choose that same meme, flagged as mirrored.* The check covers the real
+detector, the features, the mirror logic, the scaling and the comparison
+together. It found the missing-part bias (§2.4), with Leo Cheers losing to a
+face-only meme, which no synthetic unit test had caught. The unit tests
+check the same kind of relation on made-up data: features of a moved or
+shrunk hand are unchanged, and mirroring twice is the identity.
 
 ### 3.9 Real-time budget *(used)*
 At 30 FPS, each frame has about 33 ms for capture, three inferences and

@@ -57,6 +57,13 @@ The pose model uses the **lite** variant, the fastest of lite, full and heavy.
 - **OpenCV for the user interface.** `cv2.imshow` and `cv2.waitKey` are enough
   for a single video window with keyboard controls, and need no GUI framework.
   A GUI toolkit can be added later if the interface grows.
+- **Stage 1 matching in plain NumPy, without scikit-learn.** With about 10
+  memes and fewer than 60 numbers per part, a linear scan takes 0.4 ms per
+  frame. scikit-learn's `NearestNeighbors` would fit a single metric over one
+  fixed-length vector. Here each meme is compared on a different set of parts
+  and visible points, and against its mirror image as well, which is easier
+  to write, test and explain directly. scikit-learn is introduced in stage 2,
+  where it earns its place: training and cross-validation.
 - **Only the standard library in scripts.** `download_models.py` uses `urllib`
   rather than `requests`, so it adds no dependency.
 - **pip install list rather than a lockfile (for now).** `pyproject.toml`

@@ -51,7 +51,7 @@ def quiet(*_):
 # --- serialization ----------------------------------------------------------
 
 def test_detections_round_trip_through_json():
-    original = Detections(face=FACE, hands=[HAND], pose=POSE)
+    original = Detections(face=FACE, hands=[HAND], pose=POSE, image_size=(640, 480))
 
     text = json.dumps(detections_to_dict(original))
     restored = detections_from_dict(json.loads(text))
@@ -60,12 +60,14 @@ def test_detections_round_trip_through_json():
     assert restored.face.blendshapes == pytest.approx(FACE.blendshapes)
     assert restored.hands[0].handedness == "Right"
     np.testing.assert_allclose(restored.pose.visibility, POSE.visibility)
+    assert restored.image_size == (640, 480)
 
 
 def test_empty_detections_round_trip():
     restored = detections_from_dict(detections_to_dict(Detections()))
 
     assert restored.face is None and restored.hands == [] and restored.pose is None
+    assert restored.image_size is None
 
 
 # --- anchors and status -----------------------------------------------------
@@ -174,6 +176,22 @@ def test_build_skips_unchanged_and_redoes_changed_images(tmp_path):
 
     build_library(detector, tmp_path, force=True, log=quiet)
     assert detector.calls == 3
+
+
+def test_reference_from_before_image_sizes_is_redone(tmp_path):
+    write_image(tmp_path / "photo.jpg")
+    detector = FakeDetector({32: Detections(face=FACE)})
+    build_library(detector, tmp_path, log=quiet)
+    # Rewrite the reference the way the old format stored it: no image_size.
+    path = reference_path(tmp_path, "photo")
+    data = json.loads(path.read_text())
+    del data["image_size"]
+    path.write_text(json.dumps(data))
+
+    build_library(detector, tmp_path, log=quiet)
+    build_library(detector, tmp_path, log=quiet)
+
+    assert detector.calls == 2  # redone once, then up to date again
 
 
 def test_crop_cuts_the_image_and_changing_it_triggers_redetection(tmp_path):
