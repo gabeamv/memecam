@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Lets tests `import memecam` from the repo root without installing it.
+pythonpath = ["."]

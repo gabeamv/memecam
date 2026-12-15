@@ -1,0 +1,62 @@
+# Tech Stack
+
+[← Back to documentation index](README.md)
+
+## Runtime
+
+| Component | Version in use | Role |
+|---|---|---|
+| **Python** | 3.11+ (developed on 3.13.9) | Application language |
+| **OpenCV** (`opencv-python`) | 5.1.0 | Camera capture, colour conversion, drawing, display window, keyboard input |
+| **MediaPipe** | 1.4.0 | Pretrained face, hand and pose landmark models, run on the CPU through its Tasks API |
+| **NumPy** | (pulled in by the above) | All landmark data is held in `ndarray`s; vectorized coordinate maths |
+
+## Models
+
+The models are downloaded by `scripts/download_models.py` into `models/`,
+which is not committed to git. Versions are pinned (`/float16/1/` in the URL)
+so behaviour stays reproducible.
+
+| File | Size | Output |
+|---|---|---|
+| `face_landmarker.task` | 3.8 MB | 478 landmarks + 52 blendshapes |
+| `hand_landmarker.task` | 7.8 MB | 21 landmarks + handedness per hand |
+| `pose_landmarker_lite.task` | 5.8 MB | 33 landmarks + visibility |
+
+A `.task` file is a bundle that holds a detector network, a landmark network
+and (for the face) a blendshape network, plus metadata. All models use
+**float16** weights: half the size of float32, with negligible accuracy loss.
+The pose model uses the **lite** variant, the fastest of lite, full and heavy.
+
+## Development tooling
+
+| Tool | Role |
+|---|---|
+| `venv` (in `.venv/`) | Isolated environment. `uv` also works. |
+| `pytest` | Unit tests in `tests/`, configured in `pyproject.toml` |
+| git / GitHub | Version control (`github.com/gabeamv/memecam`, public) |
+
+## Planned (stage 2)
+
+| Component | Role |
+|---|---|
+| **scikit-learn** or **PyTorch** | Training a small gesture classifier on landmark features. scikit-learn fits small tabular datasets well (k-NN, logistic regression, SVM, random forests). PyTorch is the choice if a small MLP is used. |
+
+## Why these choices
+
+- **MediaPipe rather than training a vision model.** Accurate landmark
+  detection would need large labelled datasets and a GPU to train. MediaPipe
+  provides models that run in real time on the CPU, so this project can focus
+  on the parts worth learning: turning landmarks into gestures.
+- **The MediaPipe Tasks API rather than `mp.solutions`.** `mp.solutions` was
+  the legacy API, with models bundled in the package. It no longer exists in
+  current releases. The Tasks API is maintained, works the same way across
+  platforms, and loads models from separate files.
+- **OpenCV for the user interface.** `cv2.imshow` and `cv2.waitKey` are enough
+  for a single video window with keyboard controls, and need no GUI framework.
+  A GUI toolkit can be added later if the interface grows.
+- **Only the standard library in scripts.** `download_models.py` uses `urllib`
+  rather than `requests`, so it adds no dependency.
+- **pip install list rather than a lockfile (for now).** `pyproject.toml`
+  currently holds only pytest settings. Moving the dependencies into it is a
+  planned cleanup.
