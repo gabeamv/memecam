@@ -18,8 +18,8 @@ Early development. Built in two stages:
 
 1. **Similarity matching** (in progress): each meme carries a reference pose,
    either detected from the image or acted out by you. The closest one is
-   overlaid on you. The landmark viewer, meme library and matching are done:
-   the app names the closest meme on screen. Drawing it over you is next.
+   overlaid on you. Working now for the 10 photo memes. Acting out cartoon
+   memes is next.
 2. **Learned matching**: a small classifier trained on several recorded
    examples per meme.
 
@@ -45,9 +45,11 @@ python -m memecam.library           # finds the reference pose in each meme
 python -m memecam.app
 ```
 
-Do a meme's face or pose and its name appears as `match: ...`.
+Do a meme's face or pose, and that meme's face appears over yours and
+follows you.
 
-Keys: `q` quit, `f` / `h` / `p` toggle the face / hand / pose overlays, `m`
+Keys: `q` quit, `o` toggles the meme, `f` / `h` / `p` toggle the face / hand
+/ pose landmarks (hide them for a clean view), `m`
 shows the three closest memes with their distances. Options: `--camera N`
 picks another webcam, `--threshold X` makes matching stricter (lower) or
 looser (higher, default 0.8), `--swap-handedness` fixes backwards Left/Right

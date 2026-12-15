@@ -7,7 +7,7 @@ Run from the repo root:
     python -m memecam.app --swap-handedness   # if Left/Right labels are backwards
     python -m memecam.app --threshold 0.6     # stricter matching
 
-Keys: q quit | f face | h hands | p pose | m match scores (all toggles)
+Keys: q quit | o meme | f face | h hands | p pose | m match scores (all toggles)
 """
 
 from __future__ import annotations
@@ -24,21 +24,23 @@ from memecam.detector import Detections, Detector
 from memecam.drawing import draw_detections
 from memecam.library import load_library
 from memecam.matcher import DEFAULT_THRESHOLD, RULED_OUT, Candidate, Match, Matcher
+from memecam.overlay import MemeOverlay
 
 WINDOW = "MemeCam"
-HELP_TEXT = "q quit | f face | h hands | p pose | m match scores"
+HELP_TEXT = "q quit | o meme | f face | h hands | p pose | m match scores"
 
 
 @dataclass
 class Overlays:
     """Which overlays are switched on."""
+    meme: bool = True     # the matched meme, drawn on you
     face: bool = True
     hands: bool = True
     pose: bool = True
     scores: bool = False  # the 3 closest memes and their distances
 
     # Key -> attribute name. Pressing the key flips that attribute.
-    KEYS = {"f": "face", "h": "hands", "p": "pose", "m": "scores"}
+    KEYS = {"o": "meme", "f": "face", "h": "hands", "p": "pose", "m": "scores"}
 
     def handle_key(self, key: str) -> None:
         if key in self.KEYS:
@@ -128,12 +130,19 @@ def render(
     match: Match | None = None,
     ranking: list[Candidate] | None = None,
     threshold: float = DEFAULT_THRESHOLD,
+    meme_overlay: MemeOverlay | None = None,
 ) -> None:
-    """Draw landmarks and the text overlay (HUD) onto the frame, in place."""
+    """Draw landmarks, the matched meme and the text (HUD) onto the frame,
+    in place. Layer order, bottom to top: landmarks, meme, text. The meme
+    goes over the landmarks so their dots don't speckle it."""
     draw_detections(
         frame, detections,
         show_face=overlays.face, show_hands=overlays.hands, show_pose=overlays.pose,
     )
+    if meme_overlay is not None:
+        # Called even with the meme switched off (match=None) so the
+        # overlay's smoothing restarts cleanly when it's switched back on.
+        meme_overlay.draw(frame, detections, match if overlays.meme else None)
     put_outlined_text(frame, f"{fps:4.1f} FPS", (10, 25))
     put_outlined_text(frame, status_text(detections), (10, 50))
     put_outlined_text(frame, match_text(match), (10, 80), scale=0.8)
@@ -161,12 +170,14 @@ def parse_args() -> argparse.Namespace:
 def run_loop(cam: Camera, detector: Detector, matcher: Matcher) -> None:
     overlays = Overlays()
     fps = FpsCounter()
+    meme_overlay = MemeOverlay()
     while True:
         frame = cam.read()
         detections = detector.detect(frame)
         match = matcher.update(detections)
         render(frame, detections, overlays, fps.tick(),
-               match=match, ranking=matcher.ranking(), threshold=matcher.threshold)
+               match=match, ranking=matcher.ranking(), threshold=matcher.threshold,
+               meme_overlay=meme_overlay)
         cv2.imshow(WINDOW, frame)
 
         key = cv2.waitKey(1) & 0xFF  # also lets the window redraw

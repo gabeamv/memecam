@@ -14,6 +14,7 @@ memecam/
 │   ├── library.py            # meme library: settings, references, build CLI
 │   ├── features.py           # Detections -> comparable features; mirroring
 │   ├── matcher.py            # nearest-meme search, smoothing; calibration CLI
+│   ├── overlay.py            # warps the matched meme onto your face/hand/body
 │   └── app.py                # CLI, main loop, on-screen text, input
 ├── scripts/
 │   ├── download_models.py    # fetches the .task model files
@@ -29,7 +30,8 @@ memecam/
 │   ├── test_drawing.py
 │   ├── test_features.py
 │   ├── test_library.py
-│   └── test_matcher.py
+│   ├── test_matcher.py
+│   └── test_overlay.py
 ├── models/                   # downloaded models (not in git)
 ├── docs/                     # this documentation
 ├── pyproject.toml            # pytest configuration
@@ -41,8 +43,7 @@ Planned additions (names may change when built):
 
 | Path | Responsibility |
 |---|---|
-| `memecam/overlay.py` | Warp and alpha-blend the meme onto its anchor; GIF frame timing |
-| act-it-out mode | Capture the user's landmarks as a meme's reference (likely a mode of `app.py`) |
+| act-it-out mode | Capture the user's landmarks as a meme's reference (likely a mode of `app.py`), and a box-fit overlay for such memes |
 | stage 2 | Multi-example recording, classifier training and evaluation |
 
 ## Module dependency graph
@@ -62,8 +63,10 @@ flowchart TD
     matcher --> library
     app --> matcher
     app --> library
-    overlay[overlay.py<br/><i>planned</i>] -.-> library
-    app -.-> overlay
+    overlay[overlay.py<br/>MemeOverlay · Cutout] --> library
+    overlay --> features
+    overlay --> matcher
+    app --> overlay
 ```
 
 `library.py` runs the same models on meme images that `app.py` runs on webcam
@@ -113,7 +116,7 @@ Matcher.update(detections: Detections) -> Match | None   # None = nothing close 
 
 @dataclass
 class Match:
-    meme: Meme               # includes .anchor: where to draw it (step 4)
+    meme: Meme               # includes .anchor: where to draw it
     distance: float          # smoothed, scaled: 0 = identical, ~1 = unrelated
     mirrored: bool           # you match the meme's mirror image better
 ```
@@ -178,7 +181,7 @@ class Meme:
 
 A reference is an ordinary `Detections`, so the matcher can compare the user
 and a meme with the same code. The overlay is where `image` and `acted`
-references differ. An `image` reference has known landmark positions in the
+references differ (only `image` is drawn so far). An `image` reference has known landmark positions in the
 meme's own pixels, so it can be aligned point to point (e.g. the meme's eyes
 onto the user's eyes). An `acted` reference has no such points, so the meme
 is fitted to the anchor's bounding box and tilt.
@@ -297,6 +300,48 @@ is fitted to the anchor's bounding box and tilt.
 - `python -m memecam.matcher` measures the part scales on the current
   library: the median distance between different memes.
 
+### `overlay.py`: `MemeOverlay`, `Cutout`
+- **Alignment points** per anchor, as landmark indices:
+  - **face** (`FACE_ALIGN`): outer and inner eye corners, cheek edges, nose
+    tip, chin and forehead (9 points). Mouth corners are left out, because
+    a smile would pull the overlay around.
+  - **hand** (`HAND_ALIGN`): wrist, thumb base and the four knuckles. The
+    palm is nearly rigid, so bending fingers doesn't move the overlay.
+  - **body**: the matcher's 7 `BODY_POINTS`, masked by visibility.
+- `make_cutout(meme) -> Cutout | None`, done once per meme and cached:
+  1. Load every frame (`load_frames`: `cv2.imreadanimation` for GIF, APNG
+     and WebP, otherwise `cv2.imread`), applying the meme's crop.
+  2. Take the bounding box of the anchor's reference landmarks, grown by
+     `MARGIN` (1.35 for a face, which includes the hair).
+  3. Cut that box out of each frame and build an alpha mask: a feathered
+     oval, multiplied by the image's own alpha channel if it has one.
+
+  It returns `None` for acted memes (no landmarks in their image; step 5),
+  a missing image, or a reference without the anchor part.
+- `Cutout.mirrored()`: flips the pixels and the mask, sets x → width − x,
+  and permutes the points' left/right labels (`FACE_ALIGN_MIRROR`,
+  `BODY_MIRROR`).
+- `Cutout.frame_index(now_ms)`: which animation frame to show, looping over
+  the frame durations.
+- Geometry, all pure functions:
+  - `fit_similarity(src, dst)`: the least-squares similarity as a 2×3
+    matrix. Closed form via complex numbers, no SVD; see
+    [concepts §1.10](concepts.md).
+  - `feathered_oval(h, w)`: the alpha mask.
+  - `expand_box`: grows a bounding box and clips it to the image.
+  - `composite(frame, image, alpha, M)`: transforms the cutout's corners
+    to find the frame region it can cover, then warps the image and mask
+    *only into that region* and blends `α·meme + (1−α)·frame` in place.
+- `MemeOverlay.draw(frame, detections, match, now_ms)`, once per frame:
+  1. Get the cached cutout for `(meme, mirrored)`.
+  2. Find your matching points (`live_points`; with two hands up, the hand
+     shaped most like the meme's is used).
+  3. Fit the transform, and drop it if its scale is implausible.
+  4. Smooth it with an EMA (`TRANSFORM_SMOOTHING` = 0.5), restarting when
+     the meme or its mirroring changes.
+  5. Composite.
+- **Cost:** 1.7 ms per frame for a face overlay.
+
 ### `app.py`
 - `parse_args()`: `--camera`, `--swap-handedness` and `--threshold`
 - `main()`: loads the library and builds a `Matcher` over the ready memes,
@@ -304,8 +349,11 @@ is fitted to the anchor's bounding box and tilt.
   each step), then calls `run_loop()`
 - `run_loop()`: read, detect, `matcher.update()`, `render()`, `imshow`,
   `waitKey`; exits on `q` or when the window is closed
-- `Overlays`: toggle state, with a key-to-attribute map (`m` toggles the
-  scores panel)
+- `Overlays`: toggle state, with a key-to-attribute map (`o` the meme, `m`
+  the scores panel)
+- `render(..., meme_overlay)`: draws in layers, bottom to top: landmarks,
+  then the meme, then the text. The meme goes over the dots so they don't
+  speckle it
 - `match_text()` and `ranking_lines()`: the HUD's match line and scores panel
   as plain strings, so they are testable without drawing
 - `FpsCounter`: exponential moving average of frame time; takes an injectable
@@ -323,6 +371,7 @@ sequenceDiagram
     participant M as MediaPipe
     participant X as Matcher
     participant R as render
+    participant O as MemeOverlay
     L->>C: read()
     C-->>L: frame (BGR, mirrored)
     L->>D: detect(frame)
@@ -333,6 +382,10 @@ sequenceDiagram
     L->>X: update(detections)
     X-->>L: Match | None (~0.4 ms for 10 memes)
     L->>R: render(frame, detections, overlays, fps, match, ranking)
+    R->>R: draw landmarks
+    R->>O: draw(frame, detections, match)
+    O-->>R: meme warped in place (~1.7 ms)
+    R->>R: draw HUD text
     L->>L: imshow + waitKey → handle key
 ```
 
@@ -363,7 +416,16 @@ sequenceDiagram
 | Missing body points = unknown, not different | Memes are cropped at the chest and webcams cut off elbows; treating hidden points as different would punish framing, not pose | Comparing all 7 points regardless of visibility |
 | EMA smoothing + hysteresis margin | EMA removes single-frame noise; the margin stops flicker between two memes at nearly the same distance | Majority vote over a window (needs a window buffer; reacts in steps); no smoothing (flickers) |
 | *(planned)* "Act it out" fallback for unreadable memes | MediaPipe is trained on photos of real people and usually fails on cartoons. Recording the user's own landmarks gives *any* meme a reference in the same feature space | Image-embedding similarity (e.g. CLIP): captures broad meaning, not precise expression or hand shape, and is far heavier to run |
-| *(planned)* Overlay on the anchor, not beside the feed | The user asked for a filter-style effect | Side-by-side panel |
+| Overlay on the anchor, not beside the feed | The user asked for a filter-style effect | Side-by-side panel |
+| Overlay a cutout of the meme's anchor region, not the whole picture | The whole meme aligned on your face would cover most of the frame (and you); the cutout puts *the meme's face on yours* | Whole image (a "portal" effect, possibly an option later) |
+| Similarity transform (4 DoF) | Follows position, size and tilt without distorting the meme | Full affine (6 DoF) or homography (8 DoF): follows a head turn only by shearing the meme, which looks broken |
+| Closed-form complex least squares for the fit | Exact, 6 lines, no iterations; easy to explain | `cv2.estimateAffinePartial2D` (RANSAC, meant for outlier-heavy matches; our point pairs are known correspondences) |
+| Align on rigid points (eye corners, nose, chin; palm) | Expression and finger movement shouldn't drag the meme around | All 478 face points (the mouth and brows would pull the fit as you change expression) |
+| Mirrored match → flip the cutout *and* swap point labels | A similarity can't reflect (tested): fitting un-swapped points to a mirrored face gives a squashed, wrong transform | Drawing unflipped (meme faces the wrong way) |
+| Feathered oval mask | The meme's face blends into yours instead of looking like a pasted rectangle | Hard-edged box; segmentation of the meme's face (an extra model) |
+| EMA on the transform matrix | Calms landmark jitter. Averaging similarity matrices keeps them similarity matrices (both have the form `[[p, −q], [q, p]]`) | Smoothing the landmarks (more values, same effect) |
+| Warp only the covered region | `warpAffine` over the whole frame would waste work for a meme covering a fraction of it | Full-frame warp |
+| Meme drawn above the landmarks, below the text | Dots on the meme look like noise; the HUD must stay readable | — |
 | Handedness swap as a flag, default off | The correct direction for mirrored input is not yet verified; a flag avoids hard-coding a guess | Always flipping |
 | 640×480 capture | MediaPipe shrinks inputs internally; larger frames only add copy and convert cost | 720p / 1080p |
 
@@ -404,5 +466,29 @@ sequenceDiagram
   should pick itself, flagged `mirrored`. The result is 10 of 10, at
   distances 0.17–0.51, the detector's own noise. This check is what found the
   extra-part bias.
-- Current suite: 71 tests in `tests/`, all passing. Floating-point
+- Overlay tests check the geometry against known answers:
+  - `fit_similarity` recovers a known transform exactly, stays close under
+    noise, and returns None for degenerate input. It also *cannot* fit a
+    reflection, which is why mirroring swaps labels.
+  - The oval is solid in the middle and clear at the corners.
+  - Compositing pastes at the transformed spot, respects alpha, and copes
+    with a meme partly or fully off-frame.
+  - GIF frames and durations survive a write/read round trip, with the
+    crop applied.
+  - Mirroring a cutout twice gives it back.
+  - End to end: a synthetic meme (a red square in the middle of its
+    "face") lands on the right pixel when your face is the meme's face
+    moved by a known transform. Nothing is drawn with no match, an acted
+    meme, or no face in view. Smoothing moves halfway on a jump.
+- **Overlay real-data checks (manual):**
+  - **Contact sheet:** memes drawn onto *other* meme photos' faces, plain
+    and mirrored, then inspected visually. All aligned, and mirroring moves
+    Roll Safe's finger to the other temple.
+  - **Known warp:** each meme image is warped by a known similarity
+    (rotation 15°, scale 0.8), MediaPipe is run on it, and the fitted
+    transform is compared with the truth. For 8 memes the mean error is
+    0.3–1.1 px (at most 1.1% of the face width) and the angle is within
+    0.7°. For Harold and Oprah, whose faces are small, the shrunken face
+    wasn't detected at all.
+- Current suite: 88 tests in `tests/`, all passing. Floating-point
   comparisons use `atol=1e-5`, because landmarks are float32.

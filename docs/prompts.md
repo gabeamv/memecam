@@ -283,3 +283,37 @@ commit step 3, then step 4 (overlay), step 5 (act-it-out), stage 2.
 
 *Outcome:* Committed step 3 (matching). `AGENTS.md` was left out, pending a
 decision.
+
+**36.**
+> is there a commit message
+
+*Outcome:* Showed the full message of commit `34136c7`.
+
+**37.**
+> go with the push
+
+*Outcome:* Pushed `dc3b641` and `34136c7` to `origin/main`.
+
+**38.**
+> go ahead with step 4
+
+*Outcome:* Built the overlay (`memecam/overlay.py`):
+- The meme's anchor region is cut out and fitted onto yours by a
+  closed-form least-squares similarity transform on rigid points.
+- A feathered-oval alpha mask softens the edges, and an EMA on the matrix
+  calms jitter.
+- Mirrored matches flip the cutout and swap point labels.
+- GIFs play animated via `cv2.imreadanimation`.
+- The app has an `o` toggle, and the meme is drawn above the landmarks.
+
+Checked on real photos:
+- A contact sheet of memes drawn onto other memes' faces.
+- A known-warp test: 0.3–1.1 px mean error over 8 memes.
+
+17 new tests (88 total). Drawing costs 1.7 ms per frame.
+
+**39.**
+> commit and push step 4
+
+*Outcome:* Committed step 4 (overlay) and pushed it to `origin/main`.
+`AGENTS.md` was left out, pending a decision.

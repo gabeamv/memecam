@@ -9,7 +9,7 @@
 | **Python** | 3.11+ (developed on 3.13.9) | Application language |
 | **OpenCV** (`opencv-python`) | 5.1.0 | Camera capture, colour conversion, drawing, display window, keyboard input |
 | **MediaPipe** | 1.4.0 | Pretrained face, hand and pose landmark models, run on the CPU through its Tasks API |
-| **NumPy** | (pulled in by the above) | All landmark data is held in `ndarray`s; vectorized coordinate maths |
+| **NumPy** | (pulled in by the above) | All landmark data is held in `ndarray`s; vectorized coordinate maths, matching, and alpha blending |
 
 ## Models
 
@@ -40,7 +40,6 @@ The pose model uses the **lite** variant, the fastest of lite, full and heavy.
 
 | Component | Stage | Role |
 |---|---|---|
-| GIF animation via OpenCV | 1 | Checked: the installed OpenCV reads GIFs (`cv2.imread`, first frame, already used by the library) and provides `cv2.imreadanimation` for all frames. Pillow is therefore not needed unless frame timing or transparency turns out to be unreliable. |
 | **scikit-learn** or **PyTorch** | 2 | Training a small classifier that maps landmark features to memes, from several recorded examples per meme. scikit-learn fits small tabular datasets well (k-NN, logistic regression, SVM, random forests). PyTorch is the choice if a small MLP is used. |
 
 ## Why these choices
@@ -64,6 +63,15 @@ The pose model uses the **lite** variant, the fastest of lite, full and heavy.
   and visible points, and against its mirror image as well, which is easier
   to write, test and explain directly. scikit-learn is introduced in stage 2,
   where it earns its place: training and cross-validation.
+- **Animated memes through OpenCV, without Pillow.** OpenCV 5's
+  `cv2.imreadanimation` reads GIF, APNG and WebP animations with each frame's
+  duration (checked by a write/read round trip in the tests), so animation
+  needs no extra dependency.
+- **The overlay's transform fit written by hand.** `cv2.estimateAffinePartial2D`
+  fits the same kind of transform, but with RANSAC, which is designed for
+  point matches that include outliers. Here the point pairs are known
+  correspondences, so a 6-line closed-form least-squares fit is exact,
+  faster and easier to explain.
 - **Only the standard library in scripts.** `download_models.py` uses `urllib`
   rather than `requests`, so it adds no dependency.
 - **pip install list rather than a lockfile (for now).** `pyproject.toml`

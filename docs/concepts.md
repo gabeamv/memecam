@@ -121,7 +121,7 @@ independently.
 Landmarks are normalized to the image the model was *given*. For a cropped
 meme, that is the crop, not the original file. The crop is therefore part of
 the reference's coordinate frame: it is stored with the reference, and the
-overlay will need it to map landmarks back onto meme pixels.
+overlay applies it again when loading the meme, so landmarks and pixels line up.
 
 ### 1.9 Domain gap: photos vs. drawings *(planned; drives the act-it-out design)*
 A model only works reliably on inputs that resemble its training
@@ -133,28 +133,71 @@ fails, or produces landmarks that can't be trusted. Rather than fight that gap
 reference for a cartoon meme is captured from the user, which keeps every
 reference in the same in-distribution feature space.
 
-### 1.10 Geometric transforms for the overlay *(planned)*
+### 1.10 Geometric transforms for the overlay *(used)*
 Placing a meme on a moving face is an **image registration** problem: find
-the transform that maps points in the meme to points on the user.
-- A **similarity transform** (rotation, uniform scale, translation: 4
-  degrees of freedom) is enough to follow head position, size and tilt
-  without distorting the meme. Two point pairs (e.g. both eye centres)
-  determine it exactly. With more pairs it is fitted by least squares
-  (`cv2.estimateAffinePartial2D`).
-- A full **affine** (6 DoF) or **homography** (8 DoF) could also follow head
-  turn and perspective, but it shears or stretches the meme. It is a possible
-  later option.
-- `cv2.warpAffine` then resamples the meme into frame coordinates
-  (interpolation, the inverse mapping per output pixel).
-- *Acted* memes have no landmarks of their own, so there are no point pairs.
-  They are fitted to the anchor's bounding box and rotated by the anchor's
-  roll angle instead.
+the transform that maps points in the meme to the same points on the user.
+The candidate families, by degrees of freedom (DoF):
 
-### 1.11 Alpha compositing *(planned)*
-Memes with transparency (PNG, GIF) are blended with the "over" operator:
-`out = α·meme + (1 − α)·frame`, applied per pixel, where α is the meme's alpha
-channel scaled to [0, 1]. With NumPy this is one vectorized expression over the
-region of interest, rather than a per-pixel loop.
+| Transform | DoF | Follows | Side effect |
+|---|---|---|---|
+| translation | 2 | position | — |
+| **similarity** (used) | 4 | position, size, tilt | none: shapes are preserved |
+| affine | 6 | + shear, unequal stretch | squashes the meme when you turn your head |
+| homography | 8 | + perspective | can distort wildly when points are noisy |
+
+More DoF fit the points better but can bend the meme into something that no
+longer looks like it. The similarity transform is the most general one that
+never distorts, so a turned head gives a correctly placed but un-turned meme.
+
+**Fitting it in closed form.** Treat each 2D point as a complex number
+z = x + iy. Rotating by θ and scaling by s is then multiplication by one
+complex number a = s·e^{iθ}, so a similarity is simply **w = a·z + b**, linear
+in the unknowns. Least squares over the point pairs gives, after centring
+both sets (z_c = z − z̄, w_c = w − w̄):
+
+  a = Σ w_c · conj(z_c) / Σ |z_c|²,  b = w̄ − a·z̄
+
+This is the 2D case of the Umeyama / orthogonal Procrustes solution, which
+in 3D needs an SVD. It returns the 2×3 matrix `[[Re a, −Im a, Re b],
+[Im a, Re a, Im b]]` that `cv2.warpAffine` expects. Measured on real memes
+warped by a known transform, it recovers the truth to within about 1 px.
+
+Three further details:
+- **Which points.** Only near-rigid points are used: eye corners, nose and
+  chin, or the palm. A fit over every landmark would let a smile or a
+  bending finger drag the meme around.
+- **Reflections are impossible.** A similarity has a positive determinant,
+  so it can't mirror. To draw a meme mirrored, the cutout is flipped *and*
+  its points swap left/right labels, so that the transform left to fit is an
+  ordinary similarity (§1.8).
+- **Smoothing the transform.** Averaging two similarity matrices gives
+  another one: both have the form `[[p, −q], [q, p]]` plus a translation, and
+  that form survives addition and scaling. So an EMA on the matrix calms
+  landmark jitter without ever producing a shear.
+
+`cv2.warpAffine` then **resamples** the cutout into frame coordinates. For
+each output pixel it applies the *inverse* transform to find where to read
+in the source, and interpolates bilinearly. Inverse mapping guarantees that
+every output pixel gets exactly one value; forward mapping would leave holes
+and overlaps.
+
+### 1.11 Alpha compositing *(used)*
+The meme is blended with the **"over" operator**, per pixel:
+
+  out = α · meme + (1 − α) · frame
+
+α comes from a **feathered oval**: 1 in the middle, falling linearly to 0
+over the outer 25% of the oval's radius, so the meme's face fades into yours
+instead of ending at a hard edge. If the meme has its own transparency (a PNG
+or GIF alpha channel), the two masks are multiplied. The mask is warped with
+the same matrix as the image, so the two stay aligned.
+
+Two implementation points:
+- **One vectorized NumPy expression** over the region does the blend, with
+  no per-pixel Python loop.
+- **Only the covered region is touched.** The cutout's four corners are
+  transformed to find the frame region it can reach, and only that region
+  is warped and blended. The whole overlay costs about 1.7 ms per frame.
 
 ---
 

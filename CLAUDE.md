@@ -68,10 +68,12 @@ each meme carries its own reference pose.
    meme and its mirror image; parts scaled by median between-meme distance;
    threshold (`--threshold`, default 0.8), EMA smoothing, hysteresis. App
    shows the match; `m` toggles a scores panel.
-4. **Overlay** ← *next*: draw the matched meme on the anchor region, following
-   position, scale and tilt (similarity transform from landmarks), with alpha
-   blending. GIFs play animated.
-5. **Act-it-out mode**: for memes MediaPipe can't read (cartoons, drawings,
+4. **Overlay** ✓ (`memecam/overlay.py`, `MemeOverlay`): cut out the meme's
+   anchor region (+ margin), fit a similarity transform on rigid points
+   (closed-form complex least squares), feathered-oval alpha, EMA on the
+   matrix; mirrored matches flip the cutout and swap point labels. GIFs via
+   `cv2.imreadanimation`. `o` toggles it. Image-source memes only.
+5. **Act-it-out mode** ← *next* (plus a box-fit overlay for acted memes): for memes MediaPipe can't read (cartoons, drawings,
    animals, text), the user performs the meme on camera once and *their*
    landmarks are saved as the reference.
 

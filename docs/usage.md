@@ -13,7 +13,7 @@ flowchart LR
     B --> C[Landmark detection<br/>face · hands · pose]
     C -->|Detections| D[Match against<br/>meme library]
     L[(Meme library<br/>reference poses)] -.-> D
-    D -->|meme + anchor| E[Warp meme onto<br/>face / hand / body<br/><i>planned</i>]
+    D -->|meme + anchor| E[Warp meme onto<br/>face / hand / body]
     C -->|Detections| F[Render landmarks + HUD]
     D -->|match name, scores| F
     E --> F
@@ -42,12 +42,16 @@ flowchart LR
    Each meme's reference goes through the same steps and is compared on every
    part it has, both as it is and mirrored. The nearest meme within a distance
    threshold wins; otherwise there is no match. Smoothing over recent frames
-   stops the result from flickering. For now the match is shown as text; step
-   4 will draw it. In stage 2, a trained classifier replaces this comparison.
-4. **Overlay** *(planned)*. The matched meme is drawn on its *anchor*, the
-   user's face, hand or body. It is transformed to follow the anchor's
-   position, scale and tilt, and blended so transparent areas stay
-   transparent. GIFs play animated.
+   stops the result from flickering. In stage 2, a trained classifier
+   replaces this comparison.
+4. **Overlay.** The matched meme's anchor region (its face, for every
+   starter meme) is cut out and drawn over *your* face, hand or body:
+   - **Following you.** A few rigid points, such as the eye corners, nose
+     and chin, are lined up between the meme and you, so the meme follows
+     your position, size and head tilt without being distorted.
+   - **Soft edges.** The meme fades out at the edge of an oval.
+   - **Mirroring.** If you're doing the meme mirrored, it is drawn mirrored.
+   - **GIFs** play animated.
 5. **Render and display.** Landmarks and skeleton lines are drawn over the
    frame, along with an FPS counter, a detection summary, the current match
    and a key-help line.
@@ -183,6 +187,7 @@ python -m memecam.app
 | Key | Action |
 |---|---|
 | `q` | Quit (closing the window also quits) |
+| `o` | Toggle the meme overlay (on by default) |
 | `f` | Toggle face landmarks |
 | `h` | Toggle hand landmarks |
 | `p` | Toggle pose skeleton |
@@ -192,6 +197,8 @@ python -m memecam.app
 
 - **Top left:** smoothed frames per second, and a summary such as
   `face: yes  hands: 2  pose: yes`
+- **The meme:** the matched meme's face over yours. It's drawn above the
+  landmark dots; press `f`, `h` and `p` to hide the dots for a clean view.
 - **Match line:** e.g. `match: Roll Safe (0.42)`, or `match: none`
 - **Scores panel** (`m`): the three closest memes with their distances. A
   meme over the threshold is marked `(over 0.80)`, and one that can't match
@@ -233,14 +240,15 @@ The tests do not need a camera or model files.
   - Smoothing and hysteresis against flicker.
   - An on-screen match line and a scores panel.
   - A calibration command (`python -m memecam.matcher`).
-- Unit test suite (71 tests) covering every part that does not need a camera
+- Meme overlay: the matched meme's face is drawn on yours, following
+  position, size and tilt, with soft edges, mirroring and animated GIFs
+- Unit test suite (88 tests) covering every part that does not need a camera
 
 ### Planned
 
 | Feature | Stage |
 |---|---|
-| Overlay anchored to face, hand or body, following position, scale and tilt; animated GIFs | 1 |
-| Act-it-out mode: perform a meme on camera to set its reference (for cartoons and drawings) | 1 |
+| Act-it-out mode: perform a meme on camera to set its reference (for cartoons and drawings), with an overlay fitted to your face's box | 1 |
 | Several recorded examples per meme and a trained classifier | 2 |
 
 ## Platform support
@@ -276,6 +284,17 @@ camera fails to open with `CameraError`, or gives black frames. Allow it under
 - **Close pair: Leo Cheers and Something of a Scientist.** Both are mainly
   a smile, and their faces are the closest of any two memes. The raised glass
   (a hand) is what tells them apart, so do Leo Cheers with a hand up.
+- **Overlay not yet seen on a live person.** It has been checked on meme
+  photos: drawn onto other memes' faces, and measured against a known warp
+  (within about 1 px). A webcam may show more jitter. If so,
+  `TRANSFORM_SMOOTHING` in `memecam/overlay.py` trades steadiness for lag.
+- **Small meme faces look soft.** Harold's and Oprah's faces are only about
+  100 px in their templates, so they are scaled up a lot onto a webcam face.
+- **Turning your head doesn't turn the meme.** The transform follows tilt,
+  not a turn to the side (see [concepts §1.10](concepts.md)). The meme stays
+  facing forward and slides along with your face.
+- **Some background shows inside the oval,** for example Harold's pale
+  backdrop. The oval approximates a head; it doesn't trace one.
 - **Hand position relative to the face isn't compared.** Hand features
   describe the hand's *shape*, not where it is. The body features cover some
   of this, because wrists are measured relative to the shoulders, but "finger

@@ -69,6 +69,15 @@ def test_render_draws_hud_on_empty_frame():
     assert frame.any()  # the FPS and status text were drawn
 
 
+def test_o_key_toggles_the_meme():
+    overlays = Overlays()
+    assert overlays.meme is True
+
+    overlays.handle_key("o")
+
+    assert overlays.meme is False
+
+
 def test_m_key_toggles_the_scores_panel():
     overlays = Overlays()
     assert overlays.scores is False
