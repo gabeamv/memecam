@@ -351,6 +351,12 @@ is fitted to the anchor's bounding box and tilt.
   `waitKey`; exits on `q` or when the window is closed
 - `Overlays`: toggle state, with a key-to-attribute map (`o` the meme, `m`
   the scores panel)
+- `HoldTimer(seconds).update(match, now) -> progress in [0, 1]`: restarts
+  whenever the matched meme changes or the match is lost (a mirror flip of
+  the same meme doesn't count). `render(..., hold=)` draws the meme only at
+  1.0; below that it draws a progress bar (`draw_hold_bar`) and adds
+  `hold...` to the match line. `--hold` sets the time (default
+  `HOLD_SECONDS` = 1.5)
 - `render(..., meme_overlay)`: draws in layers, bottom to top: landmarks,
   then the meme, then the text. The meme goes over the dots so they don't
   speckle it
@@ -425,6 +431,7 @@ sequenceDiagram
 | Feathered oval mask | The meme's face blends into yours instead of looking like a pasted rectangle | Hard-edged box; segmentation of the meme's face (an extra model) |
 | EMA on the transform matrix | Calms landmark jitter. Averaging similarity matrices keeps them similarity matrices (both have the form `[[p, −q], [q, p]]`) | Smoothing the landmarks (more values, same effect) |
 | Warp only the covered region | `warpAffine` over the whole frame would waste work for a meme covering a fraction of it | Full-frame warp |
+| Hold-to-show timer (1.5 s) in the app, not in the matcher | Asked for by the user: the meme appeared too early. Kept separate from matching because it is a display policy: the matcher still answers "which meme" every frame, and the timer answers "show it yet?". Stage 2's classifier will plug into the same timer | Raising the matcher's smoothing (slows every switch, not just the first appearance); a frame count (depends on FPS) |
 | Meme drawn above the landmarks, below the text | Dots on the meme look like noise; the HUD must stay readable | — |
 | Handedness swap as a flag, default off | The correct direction for mirrored input is not yet verified; a flag avoids hard-coding a guess | Always flipping |
 | 640×480 capture | MediaPipe shrinks inputs internally; larger frames only add copy and convert cost | 720p / 1080p |
@@ -490,5 +497,11 @@ sequenceDiagram
     0.3–1.1 px (at most 1.1% of the face width) and the angle is within
     0.7°. For Harold and Oprah, whose faces are small, the shrunken face
     wasn't detected at all.
-- Current suite: 88 tests in `tests/`, all passing. Floating-point
+- Hold-timer tests use an injected clock:
+  - nothing at 0 s, half at 0.75 s, shown at 1.5 s and after;
+  - restarts on a new meme or a lost match, but not on a mirror flip;
+  - zero hold shows at once;
+  - `render` asks the overlay to draw only once the hold is complete,
+    checked with a recording stand-in for `MemeOverlay`.
+- Current suite: 94 tests in `tests/`, all passing. Floating-point
   comparisons use `atol=1e-5`, because landmarks are float32.

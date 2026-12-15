@@ -5,7 +5,15 @@ import pytest
 
 from pathlib import Path
 
-from memecam.app import FpsCounter, Overlays, match_text, ranking_lines, render, status_text
+from memecam.app import (
+    FpsCounter,
+    HoldTimer,
+    Overlays,
+    match_text,
+    ranking_lines,
+    render,
+    status_text,
+)
 from memecam.detector import Detections, Face, Hand
 from memecam.library import Meme
 from memecam.matcher import RULED_OUT, Candidate, Match
@@ -112,3 +120,64 @@ def test_render_with_scores_panel_draws_more():
     render(with_panel, Detections(), Overlays(scores=True), 30.0, ranking=ranking)
 
     assert with_panel.sum() > plain.sum()
+
+
+# --- hold timer ---------------------------------------------------------------
+
+def test_meme_shows_only_after_the_hold_time():
+    hold = HoldTimer(seconds=1.5)
+    match = Match(ROLL_SAFE, 0.4, mirrored=False)
+
+    assert hold.update(match, now=10.0) == 0.0
+    assert hold.update(match, now=10.75) == pytest.approx(0.5)
+    assert hold.update(match, now=11.5) == 1.0
+    assert hold.update(match, now=20.0) == 1.0  # stays shown while held
+
+
+def test_switching_meme_or_losing_the_match_restarts_the_hold():
+    hold = HoldTimer(seconds=1.0)
+    hold.update(Match(ROLL_SAFE, 0.4, False), now=0.0)
+    assert hold.update(Match(ROLL_SAFE, 0.4, False), now=2.0) == 1.0
+
+    assert hold.update(Match(HAROLD, 0.4, False), now=2.1) == 0.0  # new meme
+    assert hold.update(None, now=2.2) == 0.0                       # lost
+    assert hold.update(Match(HAROLD, 0.4, False), now=2.3) == 0.0  # starts over
+
+
+def test_mirror_flip_of_the_same_meme_keeps_the_hold():
+    hold = HoldTimer(seconds=1.0)
+    hold.update(Match(ROLL_SAFE, 0.4, mirrored=False), now=0.0)
+
+    assert hold.update(Match(ROLL_SAFE, 0.4, mirrored=True), now=1.0) == 1.0
+
+
+def test_zero_hold_shows_at_once():
+    assert HoldTimer(seconds=0).update(Match(ROLL_SAFE, 0.4, False), now=0.0) == 1.0
+
+
+class RecordingOverlay:
+    """Stands in for MemeOverlay: records which match it was asked to draw."""
+    def __init__(self):
+        self.drawn = []
+
+    def draw(self, frame, detections, match):
+        self.drawn.append(match)
+        return match is not None
+
+
+def test_render_draws_the_meme_only_once_held():
+    match = Match(ROLL_SAFE, 0.4, mirrored=False)
+    overlay = RecordingOverlay()
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    render(frame, Detections(), Overlays(), 30.0, match=match, meme_overlay=overlay, hold=0.5)
+    render(frame, Detections(), Overlays(), 30.0, match=match, meme_overlay=overlay, hold=1.0)
+
+    assert overlay.drawn == [None, match]
+
+
+def test_match_text_while_holding():
+    match = Match(ROLL_SAFE, 0.4219, mirrored=False)
+
+    assert match_text(match, hold=0.3) == "match: Roll Safe (0.42)  hold..."
+    assert match_text(match, hold=1.0) == "match: Roll Safe (0.42)"

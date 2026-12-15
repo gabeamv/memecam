@@ -44,8 +44,10 @@ flowchart LR
    threshold wins; otherwise there is no match. Smoothing over recent frames
    stops the result from flickering. In stage 2, a trained classifier
    replaces this comparison.
-4. **Overlay.** The matched meme's anchor region (its face, for every
-   starter meme) is cut out and drawn over *your* face, hand or body:
+4. **Overlay.** Once you've **held** the same match for 1.5 seconds, the
+   matched meme's anchor region (its face, for every starter meme) is cut out
+   and drawn over *your* face, hand or body. Until then you see your own face
+   and a progress bar:
    - **Following you.** A few rigid points, such as the eye corners, nose
      and chin, are lined up between the meme and you, so the meme follows
      your position, size and head tilt without being distorted.
@@ -179,6 +181,7 @@ python -m memecam.app
 |---|---|
 | `--camera N` | Use video device `N` (default `0`). Useful when virtual cameras such as OBS take index 0. |
 | `--swap-handedness` | Swap the Left/Right hand labels if they appear reversed. Matching ignores these labels, so this only changes what is displayed. |
+| `--hold S` | Seconds a pose must be held before its meme appears (default `1.5`; `0` shows it at once). |
 | `--threshold X` | Distance above which nothing matches (default `0.8`; lower is stricter). See [Tuning matching](#tuning-matching). |
 | `--help` | List all options. |
 
@@ -199,7 +202,9 @@ python -m memecam.app
   `face: yes  hands: 2  pose: yes`
 - **The meme:** the matched meme's face over yours. It's drawn above the
   landmark dots; press `f`, `h` and `p` to hide the dots for a clean view.
-- **Match line:** e.g. `match: Roll Safe (0.42)`, or `match: none`
+- **Match line:** e.g. `match: Roll Safe (0.42)`, or `match: none`. While
+  you're still holding the pose it reads `match: Roll Safe (0.42)  hold...`,
+  with a yellow bar underneath that fills up over the hold time.
 - **Scores panel** (`m`): the three closest memes with their distances. A
   meme over the threshold is marked `(over 0.80)`, and one that can't match
   at all is shown as `--  ... (can't match)`, for example a meme with a hand
@@ -242,7 +247,9 @@ The tests do not need a camera or model files.
   - A calibration command (`python -m memecam.matcher`).
 - Meme overlay: the matched meme's face is drawn on yours, following
   position, size and tilt, with soft edges, mirroring and animated GIFs
-- Unit test suite (88 tests) covering every part that does not need a camera
+- Hold-to-show: the meme appears only after the pose has been held for 1.5 s
+  (`--hold`), with a progress bar
+- Unit test suite (94 tests) covering every part that does not need a camera
 
 ### Planned
 
@@ -288,6 +295,10 @@ camera fails to open with `CameraError`, or gives black frames. Allow it under
   photos: drawn onto other memes' faces, and measured against a known warp
   (within about 1 px). A webcam may show more jitter. If so,
   `TRANSFORM_SMOOTHING` in `memecam/overlay.py` trades steadiness for lag.
+- **A brief loss of the match restarts the hold.** If the match drops for
+  even one frame, for example when you look away, the hold starts again.
+  The matcher's smoothing makes this rare, but it can happen at the edge of
+  the threshold.
 - **Small meme faces look soft.** Harold's and Oprah's faces are only about
   100 px in their templates, so they are scaled up a lot onto a webcam face.
 - **Turning your head doesn't turn the meme.** The transform follows tilt,

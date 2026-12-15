@@ -317,3 +317,16 @@ Checked on real photos:
 
 *Outcome:* Committed step 4 (overlay) and pushed it to `origin/main`.
 `AGENTS.md` was left out, pending a decision.
+
+**40.**
+> theres one thing i would like to alter. the meme appears too early on the camera. i would like it so that i would be able to hold the pose for 1.5 - 2s seconds to see my real face, then the meme comes up.
+
+*Outcome:* Added a hold timer (`HoldTimer` in `app.py`). The meme is drawn
+only after the same match has been held for 1.5 s (`--hold` to change it).
+Until then a progress bar and `hold...` show. It restarts on a new meme or a
+lost match, but not on a mirror flip. 6 new tests (94 total).
+
+**41.**
+> commit and push it
+
+*Outcome:* Committed the hold timer and pushed it to `origin/main`.

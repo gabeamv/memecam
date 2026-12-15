@@ -45,8 +45,9 @@ python -m memecam.library           # finds the reference pose in each meme
 python -m memecam.app
 ```
 
-Do a meme's face or pose, and that meme's face appears over yours and
-follows you.
+Do a meme's face or pose and hold it for 1.5 seconds (a bar fills up): that
+meme's face appears over yours and follows you. `--hold 2` makes the wait
+longer, and `--hold 0` removes it.
 
 Keys: `q` quit, `o` toggles the meme, `f` / `h` / `p` toggle the face / hand
 / pose landmarks (hide them for a clean view), `m`

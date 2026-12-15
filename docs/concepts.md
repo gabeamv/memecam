@@ -305,6 +305,13 @@ noise alone moves distances by several hundredths. Two mechanisms:
   would swap on every frame, which is the classic problem a thermostat's
   deadband also solves.
 
+- **Dwell time (hold-to-show).** Separately from smoothing, the app shows a
+  meme only once the *same* match has lasted 1.5 s. Interfaces controlled by
+  where you look use the same idea, so that a glance doesn't count as a click.
+  Here it means a meme you pass through on the way to another never flashes
+  up, and you see your own face while you get into the pose. It is measured
+  in seconds, not frames, so it behaves the same at any FPS.
+
 Rejected: a majority vote over the last *k* matches. It needs a buffer, its
 output changes in steps, and it throws away *how* close each meme was.
 
