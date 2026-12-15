@@ -3,25 +3,37 @@
 ## Purpose and Goal
 
 MemeCam is a real-time computer-vision application. It watches a webcam feed,
-recognizes facial expressions, hand signs and body poses, and shows a meme that
-matches the gesture. For example, an open mouth shows a "shocked" meme.
+reads the user's facial expression, hand signs and body pose, and overlays the
+most similar meme from a user-supplied library directly onto the user's face,
+hand or body. The overlay moves, scales and tilts with the user.
+
+The library is built from the memes themselves, with no gesture names and no
+hand-written rules:
+
+- **Photo memes:** MediaPipe is run on the meme image, and the detected face,
+  hand or body landmarks become the meme's *reference pose*.
+- **Cartoons, drawings and memes with no person in them:** the landmark models
+  can't read these, so the user acts the meme out once on camera and their
+  landmarks become the reference.
+
+At runtime, the user's current landmarks are compared with every reference,
+and the nearest one within a distance threshold is shown.
 
 The project has two goals.
 
-1. **Product goal:** a responsive, fun desktop app that maps human gestures to
-   images, with a gesture-to-meme mapping that users can edit.
-2. **Learning goal:** working through a full perception pipeline step by step,
-   from raw sensor frames to pretrained neural landmark models, then
-   hand-written decision rules, and finally a supervised classifier trained on
-   self-collected data. Each stage is kept small enough to understand, test and
-   explain.
+1. **Product goal:** a responsive, fun desktop app that turns any collection
+   of meme images and GIFs into augmented-reality face, hand and body filters.
+   Adding a meme takes only a file.
+2. **Learning goal:** working through a full perception pipeline step by step:
+   raw sensor frames, pretrained neural landmark models, feature engineering,
+   similarity search, geometric image warping, and finally a supervised
+   classifier trained on self-collected data. Each step is kept small enough to
+   understand, test and explain.
 
-The project is built in two stages. Both feed into the same downstream code.
-
-| Stage | Gesture recognition method | Status |
+| Stage | Matching method | Status |
 |---|---|---|
-| 1 | Hand-written rules over landmarks and blendshapes | In progress: viewer done, rules next |
-| 2 | Supervised classifier (scikit-learn or PyTorch) trained on recorded examples | Planned |
+| 1 | Nearest-neighbour search over normalized landmark features, one reference per meme | In progress: viewer and meme library done, matching next |
+| 2 | Supervised classifier (scikit-learn or PyTorch) trained on several recorded examples per meme | Planned |
 
 ## Documentation
 
@@ -39,5 +51,5 @@ The project is built in two stages. Both feed into the same downstream code.
 ---
 
 *These documents describe the code as it currently is. They are updated
-whenever the code changes. The last update covers stage 1, step 1: the
-landmark viewer.*
+whenever the code changes. The last update covers stage 1, step 2: the meme
+library.*

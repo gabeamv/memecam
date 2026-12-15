@@ -48,24 +48,43 @@ no `mp.solutions`). Use `mediapipe.tasks.python.vision`:
 
 ## Plan
 
-### Stage 1: rule-based gestures
-1. Webcam viewer with face, hand and pose landmarks drawn ← *current*
-2. Gesture rules: pure functions from landmarks/blendshapes to a gesture name
-3. Meme lookup: `memes/memes.json` maps gesture name → image file in `memes/`
-4. Show the meme next to the webcam feed, with smoothing so it doesn't flicker
+The user makes a face, hand sign or body pose; MemeCam finds the meme in its
+library that is most similar and overlays it on the user's face, hand or
+body, anchored to their landmarks. There are no hand-written gesture rules:
+each meme carries its own reference pose.
 
-### Stage 2: learned classifier
-1. Recording mode: press a key to save labelled landmark samples to disk
-2. Feature extraction: normalize landmarks (relative to wrist/face, scale-invariant)
-3. Train a small scikit-learn or PyTorch classifier on those samples
-4. Swap it in behind the same "landmarks → gesture name" interface as the rules
+### Stage 1: similarity matching against a meme library
+
+1. Webcam viewer with face, hand and pose landmarks drawn ✓
+2. **Meme library** ✓ (`memecam/library.py`, `python -m memecam.library
+   [--force] [--preview]`): settings in `memes/memes.json` (`name`, `file`,
+   `source: image|acted`, `anchor: auto|face|hand|body`, optional `crop`);
+   generated references in `memes/references/<id>.json` (a serialized
+   `Detections`). Detection uses `Detector(mode="image")`.
+3. **Matching** ← *next*: normalized features (face: blendshapes; hand/body:
+   landmarks made translation- and scale-invariant), nearest-neighbour search,
+   a distance threshold for "no match", temporal smoothing against flicker.
+4. **Overlay**: draw the matched meme on the anchor region, following
+   position, scale and tilt (similarity transform from landmarks), with alpha
+   blending. GIFs play animated.
+5. **Act-it-out mode**: for memes MediaPipe can't read (cartoons, drawings,
+   animals, text), the user performs the meme on camera once and *their*
+   landmarks are saved as the reference.
+
+### Stage 2: learned matching
+
+1. Record several examples per meme (act-it-out, repeated)
+2. Train a small scikit-learn or PyTorch classifier over the same features
+3. Swap it in behind the same `Detections → (meme, score) | None` interface
+   as nearest-neighbour matching; evaluate with session-grouped splits
 
 ## Design rules
 
-- Keep detection, gesture logic and display separate. Gesture logic must be
+- Keep detection, matching logic and display separate. Matching logic must be
   testable with fake landmark data, without a webcam or a model file.
-- One shared result type for "what was detected this frame" that both the
-  stage 1 rules and the stage 2 classifier consume.
+- One shared result type for "what was detected this frame" (`Detections`)
+  that both stage 1 nearest-neighbour matching and the stage 2 classifier
+  consume.
 - Tests go in `tests/`. Don't write tests that require a camera.
 
 ## Commands
@@ -76,6 +95,8 @@ python -m venv .venv
 source .venv/bin/activate       # macOS/Linux
 pip install mediapipe opencv-python numpy pytest
 python scripts/download_models.py   # once; models/ is gitignored
+python scripts/download_memes.py    # once; meme images are gitignored
+python -m memecam.library --preview # build meme references; check memes/preview/
 python -m memecam.app               # run the viewer
 pytest
 ```

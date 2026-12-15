@@ -36,18 +36,20 @@ The pose model uses the **lite** variant, the fastest of lite, full and heavy.
 | `pytest` | Unit tests in `tests/`, configured in `pyproject.toml` |
 | git / GitHub | Version control (`github.com/gabeamv/memecam`, public) |
 
-## Planned (stage 2)
+## Planned
 
-| Component | Role |
-|---|---|
-| **scikit-learn** or **PyTorch** | Training a small gesture classifier on landmark features. scikit-learn fits small tabular datasets well (k-NN, logistic regression, SVM, random forests). PyTorch is the choice if a small MLP is used. |
+| Component | Stage | Role |
+|---|---|---|
+| GIF animation via OpenCV | 1 | Checked: the installed OpenCV reads GIFs (`cv2.imread`, first frame, already used by the library) and provides `cv2.imreadanimation` for all frames. Pillow is therefore not needed unless frame timing or transparency turns out to be unreliable. |
+| **scikit-learn** or **PyTorch** | 2 | Training a small classifier that maps landmark features to memes, from several recorded examples per meme. scikit-learn fits small tabular datasets well (k-NN, logistic regression, SVM, random forests). PyTorch is the choice if a small MLP is used. |
 
 ## Why these choices
 
 - **MediaPipe rather than training a vision model.** Accurate landmark
   detection would need large labelled datasets and a GPU to train. MediaPipe
   provides models that run in real time on the CPU, so this project can focus
-  on the parts worth learning: turning landmarks into gestures.
+  on the parts worth learning: turning landmarks into features, matching them
+  against memes, and anchoring overlays.
 - **The MediaPipe Tasks API rather than `mp.solutions`.** `mp.solutions` was
   the legacy API, with models bundled in the package. It no longer exists in
   current releases. The Tasks API is maintained, works the same way across

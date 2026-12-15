@@ -111,6 +111,7 @@ class Detector:
         max_hands: int = 2,
         swap_handedness: bool = False,
         quiet: bool = True,
+        mode: str = "video",
     ) -> None:
         """
         swap_handedness: flip MediaPipe's "Left"/"Right" hand labels. Whether
@@ -118,7 +119,14 @@ class Detector:
             the viewer: raise your right hand and see which label it gets.
         quiet: hide MediaPipe's native log spam while loading models. Set
             False if loading fails and you want to see everything.
+        mode: "video" for a stream of consecutive frames (webcam): landmarks
+            are tracked from frame to frame. "image" for unrelated still
+            images (memes): every image is searched from scratch, because
+            tracking across different pictures would carry stale guesses over.
         """
+        if mode not in ("video", "image"):
+            raise ValueError(f"mode must be 'video' or 'image', not {mode!r}")
+        self.mode = mode
         self.swap_handedness = swap_handedness
         self.quiet = quiet
         self._last_timestamp_ms = -1
@@ -136,7 +144,10 @@ class Detector:
     def _load_models(self, models_dir: Path, max_hands: int) -> None:
         # VIDEO mode: synchronous, and tracks landmarks between frames
         # (requires strictly increasing timestamps; see detect()).
-        video = vision.RunningMode.VIDEO
+        # IMAGE mode: each call stands alone, no timestamps.
+        running_mode = (
+            vision.RunningMode.VIDEO if self.mode == "video" else vision.RunningMode.IMAGE
+        )
 
         def base(filename: str) -> BaseOptions:
             path = models_dir / filename
@@ -149,7 +160,7 @@ class Detector:
         self._face = vision.FaceLandmarker.create_from_options(
             vision.FaceLandmarkerOptions(
                 base_options=base("face_landmarker.task"),
-                running_mode=video,
+                running_mode=running_mode,
                 num_faces=1,
                 output_face_blendshapes=True,
             )
@@ -157,23 +168,24 @@ class Detector:
         self._hands = vision.HandLandmarker.create_from_options(
             vision.HandLandmarkerOptions(
                 base_options=base("hand_landmarker.task"),
-                running_mode=video,
+                running_mode=running_mode,
                 num_hands=max_hands,
             )
         )
         self._pose = vision.PoseLandmarker.create_from_options(
             vision.PoseLandmarkerOptions(
                 base_options=base("pose_landmarker_lite.task"),
-                running_mode=video,
+                running_mode=running_mode,
                 num_poses=1,
             )
         )
 
     def detect(self, frame_bgr: np.ndarray, timestamp_ms: int | None = None) -> Detections:
-        """Run all three models on one BGR frame (as returned by Camera.read()).
+        """Run all three models on one BGR frame (as returned by Camera.read()
+        or cv2.imread()).
 
-        timestamp_ms defaults to the current time. Pass your own when processing
-        a recorded video, so tracking follows the video's timing.
+        timestamp_ms (video mode only) defaults to the current time. Pass your
+        own when processing a recorded video, so tracking follows its timing.
         """
         if timestamp_ms is None:
             timestamp_ms = int(time.monotonic() * 1000)
@@ -192,8 +204,14 @@ class Detector:
             pose=self._detect_pose(image, timestamp_ms),
         )
 
+    def _run(self, model, image: mp.Image, ts: int):
+        """Call the right method for the running mode."""
+        if self.mode == "video":
+            return model.detect_for_video(image, ts)
+        return model.detect(image)
+
     def _detect_face(self, image: mp.Image, ts: int) -> Face | None:
-        result = self._face.detect_for_video(image, ts)
+        result = self._run(self._face, image, ts)
         if not result.face_landmarks:
             return None
         return Face(
@@ -202,7 +220,7 @@ class Detector:
         )
 
     def _detect_hands(self, image: mp.Image, ts: int) -> list[Hand]:
-        result = self._hands.detect_for_video(image, ts)
+        result = self._run(self._hands, image, ts)
         hands = []
         # hand_landmarks[i] and handedness[i] describe the same hand.
         for landmarks, categories in zip(result.hand_landmarks, result.handedness):
@@ -214,7 +232,7 @@ class Detector:
         return hands
 
     def _detect_pose(self, image: mp.Image, ts: int) -> Pose | None:
-        result = self._pose.detect_for_video(image, ts)
+        result = self._run(self._pose, image, ts)
         if not result.pose_landmarks:
             return None
         landmarks = result.pose_landmarks[0]

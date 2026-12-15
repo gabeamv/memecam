@@ -1,0 +1,98 @@
+{
+  "absolute_cinema": {
+    "name": "Absolute Cinema",
+    "file": "absolute_cinema.png",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "ancient_aliens": {
+    "name": "Ancient Aliens",
+    "file": "ancient_aliens.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "bad_luck_brian": {
+    "name": "Bad Luck Brian",
+    "file": "bad_luck_brian.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "disaster_girl": {
+    "name": "Disaster Girl",
+    "file": "disaster_girl.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "futurama_fry": {
+    "name": "Futurama Fry",
+    "file": "futurama_fry.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "hide_the_pain_harold": {
+    "name": "Hide The Pain Harold",
+    "file": "hide_the_pain_harold.jpg",
+    "source": "image",
+    "anchor": "auto",
+    "crop": [
+      0,
+      0.5,
+      1,
+      1
+    ]
+  },
+  "laughing_leo": {
+    "name": "Laughing Leo",
+    "file": "laughing_leo.png",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "leo_cheers": {
+    "name": "Leo Cheers",
+    "file": "leo_cheers.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "mocking_spongebob": {
+    "name": "Mocking Spongebob",
+    "file": "mocking_spongebob.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "monkey_puppet": {
+    "name": "Monkey Puppet",
+    "file": "monkey_puppet.jpg",
+    "source": "image",
+    "anchor": "auto",
+    "crop": [
+      0.5,
+      0,
+      1,
+      1
+    ]
+  },
+  "oprah_you_get_a": {
+    "name": "Oprah You Get A",
+    "file": "oprah_you_get_a.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "roll_safe": {
+    "name": "Roll Safe",
+    "file": "roll_safe.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "something_of_a_scientist": {
+    "name": "Something Of A Scientist",
+    "file": "something_of_a_scientist.jpg",
+    "source": "image",
+    "anchor": "auto"
+  },
+  "surprised_pikachu": {
+    "name": "Surprised Pikachu",
+    "file": "surprised_pikachu.jpg",
+    "source": "image",
+    "anchor": "auto"
+  }
+}

@@ -1,11 +1,13 @@
 # MemeCam
 
 Make a face, strike a pose or throw up a hand sign at your webcam, and MemeCam
-shows the matching meme.
+puts the meme that matches it right over your face, hand or body.
 
 It uses [MediaPipe](https://ai.google.dev/edge/mediapipe) to find face, hand and
-body landmarks in each webcam frame, turns those landmarks into a gesture, and
-looks up a meme for that gesture.
+body landmarks, both in each webcam frame and in the memes themselves. It then
+shows whichever meme is closest to what you're doing. For memes MediaPipe
+can't read, such as cartoons and drawings, you act the meme out once on camera
+and MemeCam remembers it.
 
 Full documentation (architecture, concepts, usage, prompt log) is in
 [docs/](docs/README.md).
@@ -14,9 +16,12 @@ Full documentation (architecture, concepts, usage, prompt log) is in
 
 Early development. Built in two stages:
 
-1. **Rule-based** (in progress): hand-written rules such as "mouth wide open →
-   shocked".
-2. **Learned**: a small classifier trained on gestures you record yourself.
+1. **Similarity matching** (in progress): each meme carries a reference pose,
+   either detected from the image or acted out by you. The closest one is
+   overlaid on you. The landmark viewer and meme library are done; matching
+   is next.
+2. **Learned matching**: a small classifier trained on several recorded
+   examples per meme.
 
 ## Setup
 
@@ -30,6 +35,7 @@ python -m venv .venv
 source .venv/bin/activate       # macOS/Linux
 pip install mediapipe opencv-python numpy pytest
 python scripts/download_models.py   # fetches ~17 MB of MediaPipe models into models/
+python scripts/download_memes.py    # fetches 14 starter meme templates into memes/
 ```
 
 ## Running
@@ -44,8 +50,17 @@ Left/Right hand labels.
 
 ## Adding memes
 
-Memes live in `memes/`, with a JSON file mapping each gesture name to an image.
-The format will be documented here once the gesture list is settled.
+Put images or GIFs in `memes/`, then run:
+
+```sh
+python -m memecam.library --preview
+```
+
+MemeCam looks for a face, hands and a body in each new meme and prints what it
+found. `memes/preview/` shows the landmarks drawn on each meme. Fix
+multi-panel memes or the wrong body part by editing `memes/memes.json`; see
+[docs/usage.md](docs/usage.md#adding-a-meme). Memes with nothing detected,
+such as cartoons, will be acted out on camera (coming soon).
 
 ## Running tests
 

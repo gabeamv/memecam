@@ -11,9 +11,10 @@ second.
 flowchart LR
     A[Webcam] -->|BGR frame| B[Capture & mirror]
     B --> C[Landmark detection<br/>face · hands · pose]
-    C -->|Detections| D[Gesture recognition<br/><i>planned</i>]
-    D -->|gesture name| E[Meme lookup<br/><i>planned</i>]
-    C -->|Detections| F[Render overlay]
+    C -->|Detections| D[Match against<br/>meme library<br/><i>planned</i>]
+    L[(Meme library<br/>reference poses)] -.-> D
+    D -->|meme + anchor| E[Warp meme onto<br/>face / hand / body<br/><i>planned</i>]
+    C -->|Detections| F[Render landmarks + HUD]
     E --> F
     F --> G[Display window]
 ```
@@ -31,14 +32,84 @@ flowchart LR
 
    The results are packed into a single `Detections` object made of plain
    NumPy arrays.
-3. **Recognize the gesture** *(planned)*. A function maps `Detections` to a
-   gesture name such as `"shocked"` or `"thumbs_up"`. In stage 1 this is
-   hand-written rules. In stage 2 it is a trained classifier.
-4. **Look up the meme** *(planned)*. `memes/memes.json` maps the gesture name
-   to an image file in `memes/`.
+3. **Match** *(planned)*. The user's landmarks are turned into normalized
+   features: blendshapes for the face, and translation- and scale-invariant
+   landmarks for hands and body. They are compared with each meme's reference
+   features. The nearest meme within a distance threshold wins; otherwise no
+   meme is shown. Smoothing over recent frames stops the result from
+   flickering. In stage 2, a trained classifier replaces the single-reference
+   comparison.
+4. **Overlay** *(planned)*. The matched meme is drawn on its *anchor*, the
+   user's face, hand or body. It is transformed to follow the anchor's
+   position, scale and tilt, and blended so transparent areas stay
+   transparent. GIFs play animated.
 5. **Render and display.** Landmarks and skeleton lines are drawn over the
    frame, along with an FPS counter, a detection summary and a key-help line.
    The result is shown in an OpenCV window, and key presses are handled.
+
+### Building the meme library
+
+Each meme needs a **reference pose**: the landmarks that represent "doing this
+meme".
+
+```mermaid
+flowchart LR
+    M[Meme image / GIF<br/>optionally cropped] --> Q{MediaPipe finds a<br/>face, hand or body?}
+    Q -->|yes| A[Reference = meme's own landmarks<br/>source: image]
+    Q -->|no: cartoon, drawing,<br/>animal, text| B[User acts it out on camera<br/>Reference = user's landmarks<br/>source: acted <i>planned</i>]
+    A --> J[(memes/references/id.json)]
+    B --> J
+```
+
+The *anchor*, meaning where the meme is drawn on you, follows from the
+reference. With `anchor: auto`, it is the first of face, hand, body that the
+reference contains. You can set it explicitly in `memes/memes.json`.
+
+### Adding a meme
+
+1. Put the image (`.jpg`, `.png`, `.gif`, `.webp`, `.bmp`) in `memes/`.
+2. Run:
+   ```sh
+   python -m memecam.library --preview
+   ```
+   New images get an entry in `memes/memes.json`. MediaPipe looks for a face,
+   hands and a body in each image, and a table shows the result. Open
+   `memes/preview/<id>.jpg` to see what was found.
+3. If it's wrong, edit the meme's entry in `memes/memes.json` and run the
+   command again. Only changed memes are re-processed.
+   - **Multi-panel meme:** add `"crop": [left, top, right, bottom]` (fractions
+     of the image) to use one panel, e.g. `[0, 0.5, 1, 1]` for the bottom half.
+   - **Wrong body part:** set `"anchor"` to `"face"`, `"hand"` or `"body"`.
+   - **Detection is junk:** set `"source": "acted"` and act it out (mode
+     planned).
+
+`--force` re-detects every image meme, for example after a model update.
+
+### Starter memes
+
+`scripts/download_memes.py` fetches 14 blank templates from Imgflip's
+popular-memes list. They were chosen for a single clear face, hand or body
+pose; obviously multi-panel templates (Drake, Gru's Plan) were left out.
+Current library state:
+
+| Meme | Found | Anchor | Status | Notes |
+|---|---|---|---|---|
+| Absolute Cinema | face, body | face | ready | Raised hands not found by the hand model; the pose wrists are correct |
+| Ancient Aliens | face, 1 hand, body | face | ready | |
+| Bad Luck Brian | face, body | face | ready | |
+| Disaster Girl | face, body | face | ready | |
+| Hide the Pain Harold | face, body | face | ready | **Two panels**: cropped to the bottom one. Uncropped, the face was missed and the skeleton spanned both panels |
+| Laughing Leo | face, 1 hand, body | face | ready | |
+| Leonardo DiCaprio Cheers | face, 1 hand, body | face | ready | |
+| Oprah You Get A | face, 1 hand, body | face | ready | |
+| Roll Safe | face, 1 hand, body | face | ready | Finger on the temple detected well |
+| Something of a Scientist | face, body | face | ready | |
+| Futurama Fry | – | – | act it out | Cartoon |
+| Mocking Spongebob | – | – | act it out | Cartoon |
+| Monkey Puppet | – | – | act it out | **Two panels**: cropped to the right one. Uncropped, a junk "face" was found |
+| Surprised Pikachu | – | – | act it out | Cartoon |
+
+10 of 14 are ready. The four that need act-it-out are the expected ones.
 
 ## Installation
 
@@ -53,10 +124,11 @@ python -m venv .venv
 source .venv/bin/activate          # macOS / Linux
 pip install mediapipe opencv-python numpy pytest
 python scripts/download_models.py  # one-time, ~17 MB into models/
+python scripts/download_memes.py   # one-time, 14 starter memes (~1 MB) into memes/
+python -m memecam.library          # detect references for the memes
 ```
 
-`download_models.py` skips files that already exist, so it is safe to run
-again. If PowerShell refuses to run `activate`, run
+Both scripts skip files that already exist, so they are safe to run again. If PowerShell refuses to run `activate`, run
 `.venv\Scripts\python <command>` directly.
 
 ## Running
@@ -108,17 +180,21 @@ The tests do not need a camera or model files.
 - Landmark visualization, with each overlay switchable on and off
 - Smoothed FPS readout and detection status
 - Model download script that pins model versions and writes files atomically
-- Unit test suite (16 tests) covering every part that does not need a camera
+- Starter meme download script (14 Imgflip templates)
+- Meme library: automatic reference extraction from images and GIFs,
+  incremental rebuilds, per-meme crop and anchor settings, status table and
+  annotated previews
+- Unit test suite (37 tests) covering every part that does not need a camera
 
 ### Planned
 
 | Feature | Stage |
 |---|---|
-| Rule-based gesture recognition (e.g. mouth open, thumbs up, hands up) | 1 |
-| JSON gesture-to-meme mapping and meme display beside the feed | 1 |
+| Nearest-neighbour matching with a "no match" threshold | 1 |
 | Temporal smoothing so the meme doesn't flicker | 1 |
-| Recording mode: press a key to save labelled landmark samples | 2 |
-| Feature normalization and a trained gesture classifier | 2 |
+| Overlay anchored to face, hand or body, following position, scale and tilt; animated GIFs | 1 |
+| Act-it-out mode: perform a meme on camera to set its reference (for cartoons and drawings) | 1 |
+| Several recorded examples per meme and a trained classifier | 2 |
 
 ## Platform support
 

@@ -134,3 +134,102 @@ the tests and the documentation.
 *Outcome:* Reviewed the code for cross-platform issues. Tested only on
 Windows; listed the macOS camera-permission step and two untested risks.
 Added a platform-support section to `docs/usage.md`.
+
+**17.**
+> let me clarify one  thing. the plan for this project is so that you are able to be trained on multiple memes/gifs/images, and whatever hand gesture or face the user makes, a meme would go over the user's face or body depending on the face or gesture?
+
+*Answers to the assistant's follow-up questions:* matching: "i like the
+solution for "learn from memes, but could this also work for
+cartoons/drawings"?"; display: "Over face/body".
+
+*Outcome:* Explained that MediaPipe detects landmarks reliably only on
+photo-like images. Proposed a revised plan: automatic landmark extraction from
+each meme, an "act it out" fallback for cartoons, nearest-neighbour matching,
+and an overlay anchored to the face, hand or body. Awaiting confirmation
+before changing CLAUDE.md and the docs.
+
+**18.**
+> yes go with that plan, update the docs
+
+*Outcome:* Replaced the rule-based plan with similarity matching across
+`CLAUDE.md`, the root `README.md` and every `docs/` page: a new pipeline
+diagram, a library-building diagram, planned modules and a `memes.json`
+sketch, new design decisions, and new concepts (domain gap, similarity
+transforms, alpha compositing, feature invariance, one-shot nearest-neighbour
+matching).
+
+**19.**
+> is there like some large repository of memes that i can pull from/download
+
+**20.** *(after interrupting the assistant's check of the Imgflip API)*
+> curl -s --max-time 15 https://api.imgflip.com/get_memes | python -c "import json,sys; d=json.load(sys.stdin); m=d['data']['memes']; print(d['success'], len(m)); [print(x['name'], x['url']) for x in m[:8]]"
+>
+> go ahead and do this. i interrupted you
+
+*Outcome:* Confirmed the Imgflip API returns the top 100 blank meme
+templates with no API key. Listed the meme sources, the multi-panel problem,
+and the copyright issue of committing images to a public repo.
+
+**21.**
+> pick 10-15 good ones first and write the script. i don't mind about copyright
+
+*Outcome:* Picked 14 Imgflip templates (10 photo, 4 cartoon or puppet) and
+wrote `scripts/download_memes.py`. Fixed an HTTP 403 by sending a generic
+User-Agent. Meme images are gitignored to keep the repo small. A MediaPipe
+check on the images found three surprises (Harold: no face; Absolute Cinema:
+no hands; Monkey Puppet: a face), recorded in `docs/usage.md`.
+
+**22.**
+> go ahead with library.py
+
+*Outcome:* Added `Detector(mode="image")` and `memecam/library.py`
+(`memes.json` settings, `references/<id>.json` data, incremental build,
+status table, `--preview`) with 21 tests. Confirmed OpenCV reads GIFs, so
+Pillow isn't needed. Two bugs found by running the build: nothing-detected
+memes were re-detected on every run (fixed by saving empty references), and
+Hide the Pain Harold and Monkey Puppet are two-panel images (fixed by adding a
+`crop` setting). 10 of 14 memes are ready.
+
+**23.**
+> what are you  trying to do right now
+
+*Outcome:* Explained that the rejected command was a read-only final check
+(tests, `git status`, gitignore rules) after the library step.
+
+**24.**
+> do the last check you needed to do
+
+*Outcome:* Ran the check: 37 tests pass; meme images, `memes/preview/` and
+`models/` are ignored; `memes/memes.json` and the 14 reference files would be
+committed, and no images would be.
+
+**25.**
+> is the app ready to be used
+
+*Outcome:* Explained that it isn't yet: the viewer and meme library work, but
+matching and the overlay (steps 3–4) aren't built, so no meme appears.
+
+**26.**
+> so far it works the same
+
+*Outcome:* Confirmed this is expected: the library step changed no app code
+(only `Detector` gained an opt-in `mode="image"`), so the viewer behaves as
+before.
+
+**27.**
+> so after stage 1, what work did you do?
+
+*Outcome:* Clarified that stage 1 isn't finished (steps 1–2 of 5 are done)
+and summarized the work since step 1: the revised plan, the meme downloader,
+the meme library, and documentation.
+
+**28.**
+> preview me the git commit
+
+*Outcome:* Showed the proposed commit message for the library step.
+
+**29.**
+> go ahead and commit it
+
+*Outcome:* Committed the library step (code, starter-meme script, tests,
+references, docs) with the previewed message.

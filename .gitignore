@@ -224,3 +224,12 @@ __marimo__/
 
 # MediaPipe model files (downloaded by scripts/download_models.py)
 models/
+
+# Meme images (downloaded by scripts/download_memes.py, or added by hand).
+# memes/memes.json, the library index, is still committed.
+memes/*.jpg
+memes/*.jpeg
+memes/*.png
+memes/*.gif
+memes/*.webp
+memes/preview/

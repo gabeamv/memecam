@@ -56,13 +56,14 @@ midpoint for pose. Converting to pixels is a single affine scaling,
 `p = (x·W, y·H)`. Values slightly outside [0, 1] are valid: they are points
 estimated outside the frame.
 
-### 1.6 Blendshapes *(used now; key to stage 1)*
+### 1.6 Blendshapes *(used now; the face feature space for matching)*
 Blendshapes are 52 named coefficients in [0, 1] (`jawOpen`, `eyeBlinkLeft`,
 `mouthSmileRight`, `browInnerUp`, ...). They follow the facial-animation
 convention popularized by ARKit, where a face is the neutral mesh plus a
-weighted sum of basis deformations. For gesture recognition, they are an
-already **disentangled, interpretable feature space**. A rule like
-`jawOpen > 0.6` replaces hand-made geometry on raw mesh points.
+weighted sum of basis deformations. For matching, they are an already
+**disentangled, interpretable feature space**. They describe the *expression*
+and are largely unaffected by head position, size and identity, which is
+exactly what comparing a user's face with a meme's face needs.
 
 ### 1.7 Visibility and confidence *(used)*
 Pose models predict all 33 joints even when some are out of frame, and they
@@ -75,6 +76,61 @@ Flipping an image horizontally turns a left hand into a right hand. A model
 that classifies handedness therefore depends on whether its training data was
 mirrored. Whether MediaPipe's labels are correct for our mirrored frames will
 be checked by experiment, and `--swap-handedness` corrects them if not.
+
+This also affects matching. Meme images are *not* mirrored, but the webcam
+feed is. When you copy a pose you see in a picture, you naturally mirror it:
+you raise the hand that appears on the *same side of the screen*. In a
+mirrored feed, your pose then has the same layout in image coordinates as the
+meme's. So comparing in image space works without flipping, but the
+handedness *labels* will disagree (the meme's "Left" is your "Right"). That is
+one more reason the planned hand features ignore labels (§2.3).
+
+### 1.8a Still images vs. video *(used)*
+The library runs the landmarkers in `IMAGE` mode, the webcam in `VIDEO`
+mode. Tracking (§1.4) assumes each frame follows the previous one. Applied to
+a list of unrelated memes, it would start each search from the *previous*
+meme's region of interest and could carry wrong guesses forward. `IMAGE` mode
+runs the full detector every time: slower, but every image is processed
+independently.
+
+### 1.8b Coordinate frames and crops *(used)*
+Landmarks are normalized to the image the model was *given*. For a cropped
+meme, that is the crop, not the original file. The crop is therefore part of
+the reference's coordinate frame: it is stored with the reference, and the
+overlay will need it to map landmarks back onto meme pixels.
+
+### 1.9 Domain gap: photos vs. drawings *(planned; drives the act-it-out design)*
+A model only works reliably on inputs that resemble its training
+distribution. MediaPipe's detectors were trained on photographs of real
+people. Cartoons have exaggerated proportions, no realistic skin texture and
+simplified features, so they are **out of distribution**. Detection usually
+fails, or produces landmarks that can't be trusted. Rather than fight that gap
+(e.g. by fine-tuning on drawings), the act-it-out mode sidesteps it: the
+reference for a cartoon meme is captured from the user, which keeps every
+reference in the same in-distribution feature space.
+
+### 1.10 Geometric transforms for the overlay *(planned)*
+Placing a meme on a moving face is an **image registration** problem: find
+the transform that maps points in the meme to points on the user.
+- A **similarity transform** (rotation, uniform scale, translation: 4
+  degrees of freedom) is enough to follow head position, size and tilt
+  without distorting the meme. Two point pairs (e.g. both eye centres)
+  determine it exactly. With more pairs it is fitted by least squares
+  (`cv2.estimateAffinePartial2D`).
+- A full **affine** (6 DoF) or **homography** (8 DoF) could also follow head
+  turn and perspective, but it shears or stretches the meme. It is a possible
+  later option.
+- `cv2.warpAffine` then resamples the meme into frame coordinates
+  (interpolation, the inverse mapping per output pixel).
+- *Acted* memes have no landmarks of their own, so there are no point pairs.
+  They are fitted to the anchor's bounding box and rotated by the anchor's
+  roll angle instead.
+
+### 1.11 Alpha compositing *(planned)*
+Memes with transparency (PNG, GIF) are blended with the "over" operator:
+`out = α·meme + (1 − α)·frame`, applied per pixel, where α is the meme's alpha
+channel scaled to [0, 1]. With NumPy this is one vectorized expression over the
+region of interest, rather than a per-pixel loop.
 
 ---
 
@@ -93,48 +149,65 @@ memory traffic compared with float32, with negligible accuracy loss for
 inference. Choosing the *lite* pose model is a similar trade-off between speed
 and accuracy at the architecture level.
 
-### 2.3 Rule-based classification (stage 1) *(planned next)*
-A gesture rule is a hand-written decision function over features, e.g.:
+### 2.3 Feature engineering and invariance *(planned next, stage 1)*
+For a meme to match, a user's pose has to be comparable with a reference
+recorded at a different position, distance and image size. Raw landmarks
+change with all of those, so each anchor type gets a normalized feature
+vector:
+- **Face:** the 52 blendshapes, which are already largely invariant (§1.6)
+- **Hand and body:** landmark coordinates with
+  - *translation invariance:* subtract a reference point (the wrist; the
+    midpoint between the hips or shoulders)
+  - *scale invariance:* divide by a reference length (e.g. wrist to middle
+    knuckle; shoulder width)
+  - *rotation invariance (optional):* align to a reference axis. Whether to
+    do this depends on whether the tilt itself carries meaning for a meme.
+  - *handedness:* mirror left hands onto right ones, so a meme matches with
+    either hand
 
-```
-shocked    ⇐ jawOpen > 0.6 ∧ browInnerUp > 0.4
-thumbs_up  ⇐ thumb tip above thumb base ∧ other fingertips below their knuckles
-```
+Without this step, nearest-neighbour distances would measure *where you are
+standing* rather than *what you are doing*.
 
-This is essentially a manually built **decision tree**. Its strengths: no
-training data, full interpretability and easy debugging. Its weaknesses: the
-thresholds are brittle, it scales poorly to many gestures, and combining
-features in subtle ways is hard. Stage 2 addresses those weaknesses.
+### 2.4 Nearest-neighbour matching and one-shot learning *(planned, stage 1)*
+Stage 1 classifies by **1-nearest-neighbour** against a library of one
+reference per meme. Every meme is its own class, and each class has exactly
+one example. That makes it a **one-shot learning** setup, and it is why adding
+a meme needs no training step.
+- **Distance metric:** Euclidean or cosine distance in the normalized
+  feature space. The choice and any per-feature weighting matter, because
+  irrelevant dimensions add noise to every distance.
+- **Comparing across anchor types:** a face distance (blendshape space) and
+  a hand distance (coordinate space) have different scales. They have to be
+  calibrated (e.g. by dividing by a typical distance per type) before
+  "nearest overall" means anything. This is an open design question.
+- **Open-set rejection:** most frames are *no* meme. A **distance
+  threshold** returns "no match" rather than forcing the nearest meme every
+  time.
+- **Cost:** a linear scan is O(N·d) per frame. With tens of memes and
+  d ≤ 99, that takes microseconds. KD-trees or approximate nearest-neighbour
+  indexes are only worth it at far larger N.
 
-### 2.4 Temporal smoothing *(planned)*
-Classifying each frame separately makes the output flicker. Options:
-- **Majority vote** over a sliding window of the last *k* predictions
-- **Hysteresis:** require a gesture to persist for *n* frames before
-  switching, and use a lower threshold to stay in a state than to enter it
-- **Exponential moving average** of class scores (the same idea as the FPS
-  counter, §3.4)
+### 2.5 Temporal smoothing *(planned, stage 1)*
+Matching each frame separately makes the meme flicker. Options:
+- **Majority vote** over a sliding window of the last *k* matches
+- **Hysteresis:** require a match to persist for *n* frames before
+  switching, and use a looser threshold to keep a meme than to show one
+- **Exponential moving average** of the per-meme distances (the same idea as
+  the FPS counter, §3.4)
 
-### 2.5 Supervised learning on self-collected data (stage 2) *(planned)*
-- **Data collection:** a recording mode saves `(features, label)` pairs while
-  the user holds a gesture and presses a key.
-- **Feature engineering / normalization:** raw landmarks change with where you
-  stand, how far you are from the camera and how your hand is turned. The
-  standard fixes:
-  - *Translation invariance:* subtract a reference point (the wrist, or the
-    centre of the face)
-  - *Scale invariance:* divide by a reference length (e.g. wrist to middle
-    knuckle)
-  - *Rotation invariance (optional):* align to a reference axis
-  - *Handedness:* mirror left-hand samples to right (or the reverse) to share
-    data between hands, which is a form of **data augmentation**
+### 2.6 Supervised learning on self-collected data (stage 2) *(planned)*
+One reference per meme cannot capture natural variation: you never make
+exactly the same face twice. Stage 2 records **several examples per meme**
+(repeated act-it-out sessions) and trains a classifier over the §2.3 features.
 - **Model choice:** low-dimensional tabular features and small datasets suit
-  **k-NN, logistic regression, SVMs or random forests** (scikit-learn). A
-  small **MLP** (PyTorch) is the step up if those underfit.
-- **Open-set recognition:** most frames contain *no* gesture. This needs an
-  explicit `none` class and/or a **confidence threshold** on the predicted
-  probability, so the classifier is not forced to pick a gesture.
+  **k-NN (k > 1), logistic regression, SVMs or random forests**
+  (scikit-learn). A small **MLP** (PyTorch) is the step up if those underfit.
+- **Data augmentation:** mirroring, small rotations, and small amounts of
+  noise added to landmarks multiply the effective number of samples.
+- **Open-set recognition:** an explicit `none` class trained on neutral
+  poses, and/or a **confidence threshold** on the predicted probability.
 
-### 2.6 Evaluation pitfalls *(planned)*
+### 2.7 Evaluation pitfalls *(planned)*
 - **Temporal leakage:** consecutive frames are almost identical. A random
   frame-level train/test split puts near-duplicates on both sides and inflates
   accuracy. Split by **recording session** instead (grouped
@@ -154,8 +227,8 @@ Classifying each frame separately makes the output flicker. Options:
 Input/output (`camera.py`), perception (`detector.py`), presentation
 (`drawing.py`, `app.py`) and the planned decision logic are separate modules.
 `Detections` is the contract between perception and decision. It is the
-**Strategy pattern**: stage 1 rules and the stage 2 classifier are two
-implementations of `Detections → gesture`.
+**Strategy pattern**: stage 1 nearest-neighbour matching and the stage 2
+classifier are two implementations of `Detections → Match | None`.
 
 ### 3.2 Resource management with context managers *(used)*
 `Camera` and `Detector` implement `__enter__` and `__exit__`, so hardware
@@ -197,6 +270,24 @@ then a restore. Replacing `sys.stderr` would not affect the C++ writes.
 Model URLs pin version `1` instead of `latest`, so thresholds tuned in stage 1
 are not invalidated by a silent model update. Model binaries are not committed
 to git.
+
+### 3.8a Incremental builds and caching negative results *(used)*
+`build_library` works like `make`: a meme is re-processed only if its
+*inputs* changed since its *output* was written. Here the inputs are the image
+(compared by modification time) and the crop setting (stored in the output
+and compared). Two details matter:
+- **Negative results are cached too.** "Looked, found nothing" is saved as
+  an empty reference. Without it, the absence of a file was read as "never
+  processed", and every cartoon was re-detected on every build. This bug was
+  found by running the build twice.
+- **Outputs that can't be regenerated are never treated as a cache.** Acted
+  references come from a live recording, so a build never overwrites them.
+
+### 3.8b Separating configuration from data *(used)*
+`memes.json` (human-edited settings) and `references/` (machine-generated
+arrays) are kept apart. It is the same principle as keeping source and build
+output apart: people edit one, the program regenerates the other, and neither
+overwrites the other's work.
 
 ### 3.9 Real-time budget *(used)*
 At 30 FPS, each frame has about 33 ms for capture, three inferences and
