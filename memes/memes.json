@@ -26,7 +26,7 @@
   "futurama_fry": {
     "name": "Futurama Fry",
     "file": "futurama_fry.jpg",
-    "source": "image",
+    "source": "acted",
     "anchor": "auto"
   },
   "hide_the_pain_harold": {
@@ -56,17 +56,17 @@
   "mocking_spongebob": {
     "name": "Mocking Spongebob",
     "file": "mocking_spongebob.jpg",
-    "source": "image",
+    "source": "acted",
     "anchor": "auto"
   },
   "monkey_puppet": {
     "name": "Monkey Puppet",
     "file": "monkey_puppet.jpg",
-    "source": "image",
+    "source": "acted",
     "anchor": "auto",
     "crop": [
       0.5,
-      0,
+      0.36,
       1,
       1
     ]
@@ -92,7 +92,13 @@
   "surprised_pikachu": {
     "name": "Surprised Pikachu",
     "file": "surprised_pikachu.jpg",
-    "source": "image",
-    "anchor": "auto"
+    "source": "acted",
+    "anchor": "auto",
+    "crop": [
+      0,
+      0.41,
+      1,
+      1
+    ]
   }
 }

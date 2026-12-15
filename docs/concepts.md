@@ -123,7 +123,7 @@ meme, that is the crop, not the original file. The crop is therefore part of
 the reference's coordinate frame: it is stored with the reference, and the
 overlay applies it again when loading the meme, so landmarks and pixels line up.
 
-### 1.9 Domain gap: photos vs. drawings *(planned; drives the act-it-out design)*
+### 1.9 Domain gap: photos vs. drawings *(used; drives the act-it-out design)*
 A model only works reliably on inputs that resemble its training
 distribution. MediaPipe's detectors were trained on photographs of real
 people. Cartoons have exaggerated proportions, no realistic skin texture and
@@ -132,6 +132,25 @@ fails, or produces landmarks that can't be trusted. Rather than fight that gap
 (e.g. by fine-tuning on drawings), the act-it-out mode sidesteps it: the
 reference for a cartoon meme is captured from the user, which keeps every
 reference in the same in-distribution feature space.
+
+**Drawing** a cartoon has the same gap: there are no landmarks in the image
+to align to. It is fitted to a box instead, the image analogue of fitting a
+bounding box rather than keypoints. The box comes from your face: the
+midpoint of forehead and chin gives the centre, their distance the size, and
+the chin→forehead line the tilt. These three values, plus uniform scale,
+fully determine a similarity transform (§1.10), so the same warp and blend
+code draws both kinds of meme.
+
+**Averaging a recording.** The acted reference is the mean of about a
+second's frames rather than a single snapshot. For a held pose, frame-to-frame
+differences are mostly measurement noise. Averaging N independent samples
+divides the noise's standard deviation by √N (the standard error of the
+mean), so 25 frames are about 5× steadier than one. Two care points make the
+mean valid:
+- **Same thing averaged with same thing.** Hands are sorted left to right
+  in each frame before averaging, so hand 0 is always the same hand.
+- **Outliers dropped.** A part counts only if it was seen in at least half
+  the frames.
 
 ### 1.10 Geometric transforms for the overlay *(used)*
 Placing a meme on a moving face is an **image registration** problem: find

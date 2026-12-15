@@ -68,7 +68,7 @@ meme".
 flowchart LR
     M[Meme image / GIF<br/>optionally cropped] --> Q{MediaPipe finds a<br/>face, hand or body?}
     Q -->|yes| A[Reference = meme's own landmarks<br/>source: image]
-    Q -->|no: cartoon, drawing,<br/>animal, text| B[User acts it out on camera<br/>Reference = user's landmarks<br/>source: acted <i>planned</i>]
+    Q -->|no: cartoon, drawing,<br/>animal, text| B[User acts it out on camera<br/>Reference = user's landmarks<br/>source: acted]
     A --> J[(memes/references/id.json)]
     B --> J
 ```
@@ -92,8 +92,37 @@ reference contains. You can set it explicitly in `memes/memes.json`.
    - **Multi-panel meme:** add `"crop": [left, top, right, bottom]` (fractions
      of the image) to use one panel, e.g. `[0, 0.5, 1, 1]` for the bottom half.
    - **Wrong body part:** set `"anchor"` to `"face"`, `"hand"` or `"body"`.
-   - **Detection is junk:** set `"source": "acted"` and act it out (mode
-     planned).
+   - **Detection is junk:** act it out instead (below).
+4. If nothing was detected (cartoons, drawings, animals), act it out.
+
+### Acting out a meme
+
+```sh
+python -m memecam.act                     # every meme that still needs acting
+python -m memecam.act surprised_pikachu   # one meme (also to redo one)
+```
+
+For each meme, its picture appears in the top-right corner:
+1. Copy the expression or pose.
+2. Press **SPACE**.
+3. Keep holding it through the 3-second countdown and the 1-second
+   recording (a red dot shows while recording).
+
+About a second of frames is averaged into the meme's reference, the meme
+switches to `"source": "acted"` in `memes.json`, and it's ready in the app.
+
+Keys: `s` skips a meme, `q` stops. If nothing was detected (for example, you
+were out of frame), it asks you to try again.
+
+Tips:
+- Exaggerate the expression a bit. The matcher compares expression scores,
+  and a big, clear version is easier to repeat later.
+- Only include a hand if it's part of the meme. A hand that is visible for
+  most of the recording becomes *required* for the match.
+
+Acted memes are drawn differently from photo memes. The whole picture is
+centred on your face, sized to it, and tilted with your head, because a
+cartoon has no landmarks to line up point by point.
 
 `--force` re-detects every image meme, for example after a model update.
 
@@ -146,10 +175,11 @@ Current library state:
 | Something of a Scientist | face, body | face | ready | |
 | Futurama Fry | – | – | act it out | Cartoon |
 | Mocking Spongebob | – | – | act it out | Cartoon |
-| Monkey Puppet | – | – | act it out | **Two panels**: cropped to the right one. Uncropped, a junk "face" was found |
-| Surprised Pikachu | – | – | act it out | Cartoon |
+| Monkey Puppet | – | – | act it out | **Two panels**: cropped to the right one (uncropped, a junk "face" was found), and below the empty caption bar |
+| Surprised Pikachu | – | – | act it out | Cartoon; cropped below the empty white caption bar (the top 40% of the template) |
 
-10 of 14 are ready. The four that need act-it-out are the expected ones.
+10 of 14 are ready from their images. The four cartoons become ready once
+you run `python -m memecam.act`.
 
 ## Installation
 
@@ -249,13 +279,14 @@ The tests do not need a camera or model files.
   position, size and tilt, with soft edges, mirroring and animated GIFs
 - Hold-to-show: the meme appears only after the pose has been held for 1.5 s
   (`--hold`), with a progress bar
-- Unit test suite (94 tests) covering every part that does not need a camera
+- Act-it-out mode (`python -m memecam.act`): record your own pose for memes
+  MediaPipe can't read; acted memes are drawn fitted to your face
+- Unit test suite (108 tests) covering every part that does not need a camera
 
 ### Planned
 
 | Feature | Stage |
 |---|---|
-| Act-it-out mode: perform a meme on camera to set its reference (for cartoons and drawings), with an overlay fitted to your face's box | 1 |
 | Several recorded examples per meme and a trained classifier | 2 |
 
 ## Platform support
@@ -291,6 +322,12 @@ camera fails to open with `CameraError`, or gives black frames. Allow it under
 - **Close pair: Leo Cheers and Something of a Scientist.** Both are mainly
   a smile, and their faces are the closest of any two memes. The raised glass
   (a hand) is what tells them apart, so do Leo Cheers with a hand up.
+- **Act-it-out not yet run on a live person.** The recording logic is
+  tested with fake clocks and fake landmarks, and acted overlays were checked
+  on photos, but the full camera flow hasn't been run yet.
+- **Acted memes don't turn or deform with you.** They follow position, size
+  and tilt only. A cartoon's own features (Pikachu's mouth, say) won't line
+  up exactly with yours.
 - **Overlay not yet seen on a live person.** It has been checked on meme
   photos: drawn onto other memes' faces, and measured against a known warp
   (within about 1 px). A webcam may show more jitter. If so,

@@ -18,6 +18,7 @@ from memecam.library import (
     load_library,
     reference_path,
     resolve_anchor,
+    save_acted,
     save_config,
     save_reference,
     sync_config,
@@ -234,3 +235,21 @@ def test_acted_reference_is_kept_and_image_reference_ignored(tmp_path):
     save_reference(tmp_path, "pikachu", Detections(face=FACE), "acted")
     memes = build_library(detector, tmp_path, force=True, log=quiet)
     assert memes[0].ready and memes[0].reference.face is not None
+
+
+def test_save_acted_switches_the_meme_to_acted(tmp_path):
+    write_image(tmp_path / "pikachu.jpg")
+    build_library(FakeDetector({}), tmp_path, log=quiet)  # cartoon: nothing found
+
+    save_acted(tmp_path, "pikachu", Detections(face=FACE, image_size=(640, 480)))
+    memes = build_library(FakeDetector({}), tmp_path, force=True, log=quiet)
+
+    assert load_config(tmp_path)["pikachu"]["source"] == "acted"
+    assert memes[0].ready and memes[0].reference.image_size == (640, 480)
+
+
+def test_save_acted_needs_a_known_meme(tmp_path):
+    save_config(tmp_path, {})
+
+    with pytest.raises(KeyError, match="memecam.library"):
+        save_acted(tmp_path, "ghost", Detections(face=FACE))

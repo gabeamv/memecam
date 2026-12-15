@@ -75,9 +75,13 @@ each meme carries its own reference pose.
    `cv2.imreadanimation`. `o` toggles it. Image-source memes only. Shown only
    after the same match is held `HOLD_SECONDS` = 1.5 s (`HoldTimer` in
    app.py, `--hold`), with a progress bar.
-5. **Act-it-out mode** ← *next* (plus a box-fit overlay for acted memes): for memes MediaPipe can't read (cartoons, drawings,
-   animals, text), the user performs the meme on camera once and *their*
-   landmarks are saved as the reference.
+5. **Act-it-out mode** ✓ (`memecam/act.py`, `python -m memecam.act [ids]`):
+   for memes MediaPipe can't read, the user holds the pose; 3 s countdown,
+   1 s recorded and averaged (`average_detections`, parts kept if seen in
+   ≥ 50% of frames), saved by `library.save_acted` (source → acted). Acted
+   memes are drawn box-fitted (`live_anchor_box`, `box_transform`).
+
+Stage 1 is complete. **Next: stage 2.**
 
 ### Stage 2: learned matching
 
@@ -106,6 +110,7 @@ python scripts/download_models.py   # once; models/ is gitignored
 python scripts/download_memes.py    # once; meme images are gitignored
 python -m memecam.library --preview # build meme references; check memes/preview/
 python -m memecam.matcher           # print measured part scales for matching
-python -m memecam.app               # run the viewer
+python -m memecam.act               # act out memes MediaPipe can't read
+python -m memecam.app               # run the app
 pytest
 ```

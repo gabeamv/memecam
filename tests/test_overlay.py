@@ -9,12 +9,15 @@ from memecam.detector import Detections, Face
 from memecam.library import Meme
 from memecam.matcher import Match
 from memecam.overlay import (
-    FACE_ALIGN,
+    CHIN,
+    FOREHEAD,
     MemeOverlay,
+    box_transform,
     composite,
     expand_box,
     feathered_oval,
     fit_similarity,
+    live_anchor_box,
     load_frames,
     make_cutout,
     transform_scale,
@@ -197,16 +200,66 @@ def test_meme_is_drawn_where_your_face_is(tmp_path):
     assert not frame[5, 5].any() and not frame[470, 630].any()  # nothing elsewhere
 
 
-def test_no_match_or_acted_meme_draws_nothing(tmp_path):
+def test_no_match_draws_nothing(tmp_path):
     overlay = MemeOverlay()
     frame = np.zeros((480, 640, 3), np.uint8)
-    image_meme = synthetic_face_meme(tmp_path)
-    acted = synthetic_face_meme(tmp_path, source="acted")
-    you = live_face_at(image_meme, similarity(1, 0, 200, 100))
+    you = live_face_at(synthetic_face_meme(tmp_path), similarity(1, 0, 200, 100))
 
     assert not overlay.draw(frame, you, None)
-    assert not overlay.draw(frame, you, Match(acted, 0.1, False))  # step 5
     assert not frame.any()
+
+
+# --- acted memes: fitted to a box on you -----------------------------------------
+
+def upright_face(centre_x, centre_y, face_height, tilt_degrees=0.0) -> Detections:
+    """A face whose forehead and chin are face_height apart, centred at
+    (centre_x, centre_y) on a 640x480 frame, tilted clockwise on screen."""
+    t = np.radians(tilt_degrees)
+    up = np.array([np.sin(t), -np.cos(t)]) * face_height / 2  # centre -> forehead
+    landmarks = np.zeros((478, 3), np.float32)
+    landmarks[:, :2] = [centre_x, centre_y]
+    landmarks[FOREHEAD, :2] = np.array([centre_x, centre_y]) + up
+    landmarks[CHIN, :2] = np.array([centre_x, centre_y]) - up
+    landmarks[:, :2] /= [640, 480]
+    return Detections(face=Face(landmarks, {}), image_size=(640, 480))
+
+
+def test_live_anchor_box_for_a_tilted_face():
+    centre, size, angle = live_anchor_box(upright_face(300, 200, 100, tilt_degrees=20), "face", 640, 480)
+
+    np.testing.assert_allclose(centre, [300, 200], atol=1e-3)
+    assert size == pytest.approx(100, abs=1e-3)
+    assert np.degrees(angle) == pytest.approx(20, abs=1e-3)
+
+
+def test_box_transform_centres_scales_and_rotates():
+    matrix = box_transform(200, 100, centre=np.array([300.0, 200.0]), size=50, angle=np.radians(90))
+
+    np.testing.assert_allclose(apply(matrix, np.array([[100.0, 50.0]]))[0], [300, 200])  # centre
+    assert transform_scale(matrix) == pytest.approx(0.25)  # longer side 200 -> 50
+    # The image's "up" (towards y = 0) turns 90 degrees clockwise: to +x.
+    top_middle = apply(matrix, np.array([[100.0, 0.0]]))[0]
+    np.testing.assert_allclose(top_middle, [300 + 50 * 0.25, 200], atol=1e-9)
+
+
+def test_acted_meme_is_drawn_centred_on_your_face(tmp_path):
+    meme = synthetic_face_meme(tmp_path, source="acted")  # red square at its centre
+    frame = np.zeros((480, 640, 3), np.uint8)
+
+    drawn = MemeOverlay().draw(frame, upright_face(400, 260, 90), Match(meme, 0.1, False), now_ms=0)
+
+    assert drawn
+    assert frame[260, 400].tolist() == [0, 0, 255]
+    assert not frame[5, 5].any()
+
+
+def test_acted_meme_mirrors_without_points(tmp_path):
+    cutout = make_cutout(synthetic_face_meme(tmp_path, source="acted"))
+
+    mirrored = cutout.mirrored()
+
+    assert cutout.points is None and mirrored.points is None
+    np.testing.assert_array_equal(mirrored.frames[0], cutout.frames[0][:, ::-1])
 
 
 def test_no_face_in_view_draws_nothing(tmp_path):

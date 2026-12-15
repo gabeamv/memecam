@@ -330,3 +330,33 @@ lost match, but not on a mirror flip. 6 new tests (94 total).
 > commit and push it
 
 *Outcome:* Committed the hold timer and pushed it to `origin/main`.
+
+**42.**
+> go ahead with step 5
+
+*Outcome:* Built act-it-out mode (`memecam/act.py`,
+`python -m memecam.act [ids]`):
+- The meme's picture shows in the corner, and SPACE starts a 3 s
+  countdown, then 1 s of recording.
+- The recording is averaged (`average_detections`; parts seen in fewer
+  than half the frames are dropped, hands matched left to right) and saved
+  by `library.save_acted` (source becomes acted).
+- The overlay now draws acted memes fitted to your face's box (centre
+  between forehead and chin, size, tilt).
+
+The visual check found Imgflip's white caption bars (Pikachu 40%, Monkey
+Puppet 35%), which were cropped off in `memes.json`. Also fixed: animation
+durations now stay aligned when an odd-sized frame is skipped. 14 new tests
+(108 total). Stage 1 is complete.
+
+**43.**
+> would you be able to rerecord
+
+*Outcome:* Explained re-recording: `python -m memecam.act <id>` redoes any
+meme, also photo memes. Setting `"source": "image"` and rebuilding goes back
+to the photo reference.
+
+**44.**
+> commit and push step 5
+
+*Outcome:* Committed step 5 (act-it-out) and pushed it to `origin/main`.

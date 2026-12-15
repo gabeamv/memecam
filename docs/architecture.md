@@ -15,6 +15,7 @@ memecam/
 │   ├── features.py           # Detections -> comparable features; mirroring
 │   ├── matcher.py            # nearest-meme search, smoothing; calibration CLI
 │   ├── overlay.py            # warps the matched meme onto your face/hand/body
+│   ├── act.py                # act-it-out: record your pose as a meme's reference
 │   └── app.py                # CLI, main loop, on-screen text, input
 ├── scripts/
 │   ├── download_models.py    # fetches the .task model files
@@ -25,6 +26,7 @@ memecam/
 │   ├── references/<id>.json  # generated reference landmarks (in git)
 │   └── preview/              # annotated images from --preview (not in git)
 ├── tests/                    # pytest: no camera or models needed
+│   ├── test_act.py
 │   ├── test_app.py
 │   ├── test_detector.py
 │   ├── test_drawing.py
@@ -43,7 +45,6 @@ Planned additions (names may change when built):
 
 | Path | Responsibility |
 |---|---|
-| act-it-out mode | Capture the user's landmarks as a meme's reference (likely a mode of `app.py`), and a box-fit overlay for such memes |
 | stage 2 | Multi-example recording, classifier training and evaluation |
 
 ## Module dependency graph
@@ -67,6 +68,9 @@ flowchart TD
     overlay --> features
     overlay --> matcher
     app --> overlay
+    act[act.py<br/>Recorder · average_detections] --> detector
+    act --> library
+    act --> camera
 ```
 
 `library.py` runs the same models on meme images that `app.py` runs on webcam
@@ -155,7 +159,7 @@ edited by hand:
 
 | Field | Values | Meaning |
 |---|---|---|
-| `source` | `image` / `acted` | Reference detected in the meme by MediaPipe, or recorded from the user (act-it-out, planned) |
+| `source` | `image` / `acted` | Reference detected in the meme by MediaPipe, or recorded from the user (`python -m memecam.act`) |
 | `anchor` | `auto` / `face` / `hand` / `body` | Where the meme is drawn on the user. `auto` picks the first part the reference has, in the order face, hand, body |
 | `crop` *(optional)* | `[left, top, right, bottom]` in [0, 1] | Use only this region, e.g. one panel of a multi-panel meme |
 
@@ -181,10 +185,11 @@ class Meme:
 
 A reference is an ordinary `Detections`, so the matcher can compare the user
 and a meme with the same code. The overlay is where `image` and `acted`
-references differ (only `image` is drawn so far). An `image` reference has known landmark positions in the
+references differ. An `image` reference has known landmark positions in the
 meme's own pixels, so it can be aligned point to point (e.g. the meme's eyes
-onto the user's eyes). An `acted` reference has no such points, so the meme
-is fitted to the anchor's bounding box and tilt.
+onto the user's eyes). An `acted` reference has no such points, so the whole
+meme is fitted to a box on the user's anchor: centred, sized to it, and
+tilted with it.
 
 ## Components
 
@@ -316,8 +321,21 @@ is fitted to the anchor's bounding box and tilt.
   3. Cut that box out of each frame and build an alpha mask: a feathered
      oval, multiplied by the image's own alpha channel if it has one.
 
-  It returns `None` for acted memes (no landmarks in their image; step 5),
-  a missing image, or a reference without the anchor part.
+  **Acted memes** get the whole (cropped) image with the oval mask and
+  `points=None`. It returns `None` for a missing image or a reference
+  without the anchor part.
+- **Box fit for acted memes:**
+  - `live_anchor_box(detections, anchor)` returns *(centre, size, angle)*:
+    - **face:** the midpoint of forehead (10) and chin (152), their
+      distance, and the tilt of the chin→forehead line.
+    - **hand:** its bounding box, kept upright.
+    - **body:** the shoulder midpoint, the shoulder width, and the shoulder
+      line's slope.
+  - `box_transform` builds the similarity matrix: the image centre goes to
+    the anchor centre, the longer side is scaled to `ACTED_SIZE[anchor]` ×
+    size (1.9 for a face), and the image is rotated by the angle.
+  - `MemeOverlay.draw` uses this whenever `cutout.points is None`; the
+    smoothing and compositing are shared with image memes.
 - `Cutout.mirrored()`: flips the pixels and the mask, sets x → width − x,
   and permutes the points' left/right labels (`FACE_ALIGN_MIRROR`,
   `BODY_MIRROR`).
@@ -341,6 +359,30 @@ is fitted to the anchor's bounding box and tilt.
      the meme or its mirroring changes.
   5. Composite.
 - **Cost:** 1.7 ms per frame for a face overlay.
+
+### `act.py`: act-it-out mode
+- `python -m memecam.act [ids...] [--camera N]`: with no ids, every meme
+  whose status is "nothing detected: act it out" or "not acted yet". Naming
+  an id redoes it, and acting a photo meme replaces its photo reference
+  (with a note printed).
+- **Screen:** the webcam with landmarks, and the meme's (cropped) picture in
+  the top-right corner to copy. SPACE starts the recording, `s` skips the
+  meme, `q` quits.
+- `Recorder`: a clock-driven state machine, waiting → countdown (3 s) →
+  recording (1 s, every frame's `Detections` kept) → done. A second SPACE
+  during a recording is ignored. Time is passed in, so tests drive it with
+  fake clocks.
+- `average_detections(samples)` turns the recording into one reference:
+  - A part is kept only if it was seen in at least half the frames.
+  - Face: landmarks and blendshapes are averaged.
+  - Hands: the most common hand count is used, only frames with that count
+    are averaged, and the hands in each frame are sorted by wrist x so the
+    same physical hand is averaged with itself.
+  - Pose: landmarks and visibility are averaged.
+  - Nothing seen gives `None`, and the screen asks you to try again.
+- `library.save_acted(memes_dir, id, detections)`: writes the reference with
+  `source: acted` and switches the meme's `source` in `memes.json`, so the
+  next build leaves it alone and the app treats it as ready.
 
 ### `app.py`
 - `parse_args()`: `--camera`, `--swap-handedness` and `--threshold`
@@ -421,7 +463,7 @@ sequenceDiagram
 | Extra face/hand on your side = 1.0 penalty | Found by testing: Leo Cheers (face + hand) lost to a face-only meme, because that meme was never compared on the raised hand | Ignoring extra parts (biased toward memes with fewer parts); vetoing (a stray hand in view would rule out every face meme) |
 | Missing body points = unknown, not different | Memes are cropped at the chest and webcams cut off elbows; treating hidden points as different would punish framing, not pose | Comparing all 7 points regardless of visibility |
 | EMA smoothing + hysteresis margin | EMA removes single-frame noise; the margin stops flicker between two memes at nearly the same distance | Majority vote over a window (needs a window buffer; reacts in steps); no smoothing (flickers) |
-| *(planned)* "Act it out" fallback for unreadable memes | MediaPipe is trained on photos of real people and usually fails on cartoons. Recording the user's own landmarks gives *any* meme a reference in the same feature space | Image-embedding similarity (e.g. CLIP): captures broad meaning, not precise expression or hand shape, and is far heavier to run |
+| "Act it out" fallback for unreadable memes | MediaPipe is trained on photos of real people and usually fails on cartoons. Recording the user's own landmarks gives *any* meme a reference in the same feature space | Image-embedding similarity (e.g. CLIP): captures broad meaning, not precise expression or hand shape, and is far heavier to run |
 | Overlay on the anchor, not beside the feed | The user asked for a filter-style effect | Side-by-side panel |
 | Overlay a cutout of the meme's anchor region, not the whole picture | The whole meme aligned on your face would cover most of the frame (and you); the cutout puts *the meme's face on yours* | Whole image (a "portal" effect, possibly an option later) |
 | Similarity transform (4 DoF) | Follows position, size and tilt without distorting the meme | Full affine (6 DoF) or homography (8 DoF): follows a head turn only by shearing the meme, which looks broken |
@@ -431,6 +473,10 @@ sequenceDiagram
 | Feathered oval mask | The meme's face blends into yours instead of looking like a pasted rectangle | Hard-edged box; segmentation of the meme's face (an extra model) |
 | EMA on the transform matrix | Calms landmark jitter. Averaging similarity matrices keeps them similarity matrices (both have the form `[[p, −q], [q, p]]`) | Smoothing the landmarks (more values, same effect) |
 | Warp only the covered region | `warpAffine` over the whole frame would waste work for a meme covering a fraction of it | Full-frame warp |
+| Act-it-out records 1 s and averages it | One frame's landmark noise would be stored in the reference forever. The mean of N frames of a held pose cuts that noise by about 1/√N | A single snapshot; the median (more robust to outliers, but a held pose has few) |
+| A part is kept only if seen in ≥ 50% of recorded frames | A hand that drifts into view for two frames would otherwise become *required* for the meme (a missing hand rules a meme out) | Keeping every part ever seen |
+| Acted memes fitted to a box: forehead–chin centre, size and tilt | A cartoon has no landmarks to align to, but your face still gives a position, size and roll angle. The meme is drawn 1.9× forehead–chin so a hairless cartoon head covers yours | Aligning to landmarks you recorded (those are *your* face, not the cartoon's, so it would place nothing) |
+| Caption bars cropped off Pikachu and Monkey Puppet | Imgflip templates leave empty white space for meme text. Found when drawing acted memes, where the white block was overlaid too | Automatic trimming (would shift the coordinates of photo references, and they would need re-detecting) |
 | Hold-to-show timer (1.5 s) in the app, not in the matcher | Asked for by the user: the meme appeared too early. Kept separate from matching because it is a display policy: the matcher still answers "which meme" every frame, and the timer answers "show it yet?". Stage 2's classifier will plug into the same timer | Raising the matcher's smoothing (slows every switch, not just the first appearance); a frame count (depends on FPS) |
 | Meme drawn above the landmarks, below the text | Dots on the meme look like noise; the HUD must stay readable | — |
 | Handedness swap as a flag, default off | The correct direction for mirrored input is not yet verified; a flag avoids hard-coding a guess | Always flipping |
@@ -485,8 +531,26 @@ sequenceDiagram
   - Mirroring a cutout twice gives it back.
   - End to end: a synthetic meme (a red square in the middle of its
     "face") lands on the right pixel when your face is the meme's face
-    moved by a known transform. Nothing is drawn with no match, an acted
-    meme, or no face in view. Smoothing moves halfway on a jump.
+    moved by a known transform. Nothing is drawn with no match or no face
+    in view. Smoothing moves halfway on a jump.
+  - Acted memes: `live_anchor_box` reads the centre, size and tilt of a
+    synthetic tilted face exactly; `box_transform` centres, scales and
+    rotates as specified; an acted meme's centre lands on your face's
+    centre; mirroring works without points.
+- Act-it-out tests:
+  - averaging, and dropping a part seen in too few frames;
+  - the hand count and left-to-right hand matching;
+  - nothing seen gives `None`;
+  - the recorder's timeline under a fake clock, and SPACE during a
+    recording being ignored;
+  - choosing memes (default list, named order, unknown ids);
+  - `save_acted` switching the meme to acted and making it ready.
+- **Acted overlay visual check (manual):**
+  - Each cartoon was made "acted" in memory, using a photo meme's
+    detections, and drawn onto that photo, one of them rotated 20°.
+  - Placement, size and tilt were right.
+  - It also showed Imgflip's white caption bars being drawn along with the
+    meme, which led to cropping them off.
 - **Overlay real-data checks (manual):**
   - **Contact sheet:** memes drawn onto *other* meme photos' faces, plain
     and mirrored, then inspected visually. All aligned, and mirroring moves
@@ -503,5 +567,5 @@ sequenceDiagram
   - zero hold shows at once;
   - `render` asks the overlay to draw only once the hold is complete,
     checked with a recording stand-in for `MemeOverlay`.
-- Current suite: 94 tests in `tests/`, all passing. Floating-point
+- Current suite: 108 tests in `tests/`, all passing. Floating-point
   comparisons use `atol=1e-5`, because landmarks are float32.

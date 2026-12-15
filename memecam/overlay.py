@@ -21,8 +21,10 @@ Mirrored matches: if you match the meme's mirror image better, the cutout is
 flipped too, so the meme faces the way you do. Its points then swap
 left/right labels as well as flipping x (see features.py, mirror()).
 
-Acted memes (step 5) have no landmarks in their image, so they can't be
-aligned point to point. They are skipped here for now.
+Acted memes (cartoons etc.) have no landmarks in their image, so they can't
+be aligned point to point. The whole (cropped) meme is fitted to a box on
+you instead: centred on your anchor, sized to it, and tilted with your head
+(`live_anchor_box`, `box_transform`).
 """
 
 from __future__ import annotations
@@ -66,6 +68,13 @@ HAND_ALIGN_MIRROR = np.arange(len(HAND_ALIGN))
 # How much bigger than the anchor's landmarks the cutout is: a face mesh
 # stops at the hairline, and a meme face without its hair looks wrong.
 MARGIN = {"face": 1.35, "hand": 1.4, "body": 1.25}
+
+# Acted memes are fitted to a box on you instead of point to point. Their
+# longer side is this many times your anchor's size (forehead-to-chin for a
+# face): a cartoon face drawn exactly face-sized looks too small, because it
+# has no hair or neck around it to fill out the head.
+ACTED_SIZE = {"face": 1.9, "hand": 1.5, "body": 2.2}
+FOREHEAD, CHIN = 10, 152  # face mesh indices
 
 FEATHER = 0.25          # fraction of the oval's radius that fades out
 TRANSFORM_SMOOTHING = 0.5  # EMA weight of the newest transform
@@ -192,8 +201,9 @@ class Cutout:
     frames: list[np.ndarray]   # BGR, all the same size
     alphas: list[np.ndarray]   # float32 0-1, per frame (oval x image alpha)
     durations_ms: list[int]
-    points: np.ndarray         # (K, 2) align points, in cutout pixels
-    visible: np.ndarray        # (K,) bool: usable points (body visibility)
+    points: np.ndarray | None  # (K, 2) align points, in cutout pixels;
+                               #   None for acted memes (fitted to a box)
+    visible: np.ndarray | None # (K,) bool: usable points (body visibility)
     anchor: str
     hand_features: np.ndarray | None = None  # to pick which of your hands
 
@@ -212,15 +222,18 @@ class Cutout:
     def mirrored(self) -> Cutout:
         """The left-right mirror image: pixels, mask and points."""
         width = self.frames[0].shape[1]
-        perm = {"face": FACE_ALIGN_MIRROR, "hand": HAND_ALIGN_MIRROR, "body": BODY_MIRROR}[self.anchor]
-        points = self.points.copy()
-        points[:, 0] = width - points[:, 0]
+        points, visible = self.points, self.visible
+        if points is not None:
+            perm = {"face": FACE_ALIGN_MIRROR, "hand": HAND_ALIGN_MIRROR, "body": BODY_MIRROR}[self.anchor]
+            points = points.copy()
+            points[:, 0] = width - points[:, 0]
+            points, visible = points[perm], visible[perm]
         return Cutout(
             frames=[np.ascontiguousarray(f[:, ::-1]) for f in self.frames],
             alphas=[np.ascontiguousarray(a[:, ::-1]) for a in self.alphas],
             durations_ms=self.durations_ms,
-            points=points[perm],
-            visible=self.visible[perm],
+            points=points,
+            visible=visible,
             anchor=self.anchor,
             hand_features=None if self.hand_features is None
             else self.hand_features * np.array([-1.0, 1.0]),
@@ -248,27 +261,16 @@ def reference_points(meme: Meme, width: int, height: int):
     return None
 
 
-def make_cutout(meme: Meme) -> Cutout | None:
-    """Load the meme and cut out its anchor region; None if it can't be
-    aligned (no image, acted reference, anchor missing from reference)."""
-    if meme.source != "image" or meme.reference is None or not meme.path.exists():
-        return None
-    frames, durations = load_frames(meme.path, meme.crop)
-    if not frames:
-        return None
-    height, width = frames[0].shape[:2]
-    found = reference_points(meme, width, height)
-    if found is None:
-        return None
-    points, visible, outline, hand_feats = found
-
-    x0, y0, x1, y1 = expand_box(outline, MARGIN[meme.anchor], width, height)
-    if x1 - x0 < 2 or y1 - y0 < 2:
-        return None
+def _cut_frames(frames, durations, box):
+    """Cut box out of every frame; alpha = feathered oval x image alpha.
+    Frames of a different size than the first (rare in animations) are
+    dropped together with their durations."""
+    x0, y0, x1, y1 = box
     oval = feathered_oval(y1 - y0, x1 - x0)
-    cut_frames, cut_alphas = [], []
-    for frame in frames:
-        if frame.shape[:2] != (height, width):  # odd animation frame: skip it
+    size = frames[0].shape[:2]
+    cut_frames, cut_alphas, cut_durations = [], [], []
+    for frame, duration in zip(frames, durations):
+        if frame.shape[:2] != size:
             continue
         piece = frame[y0:y1, x0:x1]
         alpha = oval
@@ -279,15 +281,40 @@ def make_cutout(meme: Meme) -> Cutout | None:
             piece = cv2.cvtColor(piece, cv2.COLOR_GRAY2BGR)
         cut_frames.append(np.ascontiguousarray(piece))
         cut_alphas.append(alpha.astype(np.float32))
-    return Cutout(
-        frames=cut_frames,
-        alphas=cut_alphas,
-        durations_ms=durations[:len(cut_frames)],
-        points=points - (x0, y0),
-        visible=visible,
-        anchor=meme.anchor,
-        hand_features=hand_feats,
-    )
+        cut_durations.append(duration)
+    return cut_frames, cut_alphas, cut_durations
+
+
+def make_cutout(meme: Meme) -> Cutout | None:
+    """Load the meme and cut out what will be drawn; None if it can't be
+    drawn (no image, no reference, anchor missing from the reference).
+
+    image memes: the anchor region around the meme's own landmarks, with
+        alignment points.
+    acted memes: the whole (cropped) image, with no points: the image has
+        no landmarks, so it is fitted to your anchor's box instead.
+    """
+    if meme.reference is None or meme.anchor is None or not meme.path.exists():
+        return None
+    frames, durations = load_frames(meme.path, meme.crop)
+    if not frames:
+        return None
+    height, width = frames[0].shape[:2]
+
+    if meme.source == "acted":
+        cut = _cut_frames(frames, durations, (0, 0, width, height))
+        return Cutout(*cut, points=None, visible=None, anchor=meme.anchor)
+
+    found = reference_points(meme, width, height)
+    if found is None:
+        return None
+    points, visible, outline, hand_feats = found
+    x0, y0, x1, y1 = expand_box(outline, MARGIN[meme.anchor], width, height)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    cut = _cut_frames(frames, durations, (x0, y0, x1, y1))
+    return Cutout(*cut, points=points - (x0, y0), visible=visible,
+                  anchor=meme.anchor, hand_features=hand_feats)
 
 
 # --------------------------------------------------------------------------
@@ -316,6 +343,55 @@ def live_points(
         return (pose.landmarks[list(BODY_POINTS), :2] * scale,
                 pose.visibility[list(BODY_POINTS)] >= MIN_VISIBILITY)
     return None
+
+
+def live_anchor_box(detections: Detections, anchor: str, width: int, height: int):
+    """(centre, size, angle in radians) of your anchor, in frame pixels, for
+    fitting an acted meme; None if the anchor isn't in view.
+
+    face: centre between forehead and chin, size = forehead-to-chin, angle
+        = head tilt (the chin->forehead line against vertical).
+    hand: centre and size of the hand's bounding box, upright. (A cartoon
+        spun around with your wrist looks more broken than one kept level.)
+    body: centre between the shoulders, size = shoulder width, angle =
+        shoulder line against horizontal.
+    """
+    scale = np.array([width, height])
+    if anchor == "face" and detections.face is not None:
+        lm = detections.face.landmarks[:, :2] * scale
+        forehead, chin = lm[FOREHEAD], lm[CHIN]
+        up = forehead - chin
+        return (forehead + chin) / 2, float(np.hypot(*up)), float(np.arctan2(up[0], -up[1]))
+    if anchor == "hand" and detections.hands:
+        lm = detections.hands[0].landmarks[:, :2] * scale
+        lo, hi = lm.min(axis=0), lm.max(axis=0)
+        return (lo + hi) / 2, float(max(hi - lo)), 0.0
+    if anchor == "body" and detections.pose is not None:
+        pose = detections.pose
+        if pose.visibility[11] < MIN_VISIBILITY or pose.visibility[12] < MIN_VISIBILITY:
+            return None
+        left, right = pose.landmarks[11, :2] * scale, pose.landmarks[12, :2] * scale
+        across = left - right
+        angle = float(np.arctan2(across[1], across[0]))
+        # Which shoulder is on which side flips with mirroring; only the
+        # line's slope matters, so fold the angle into (-90, 90] degrees.
+        if angle > np.pi / 2:
+            angle -= np.pi
+        elif angle <= -np.pi / 2:
+            angle += np.pi
+        return (left + right) / 2, float(np.hypot(*across)), angle
+    return None
+
+
+def box_transform(width: int, height: int, centre: np.ndarray, size: float, angle: float) -> np.ndarray:
+    """Similarity matrix that puts an image's centre on `centre`, scales its
+    longer side to `size`, and rotates it by `angle` (clockwise on screen,
+    since image y points down)."""
+    s = size / max(width, height)
+    c, n = s * np.cos(angle), s * np.sin(angle)
+    linear = np.array([[c, -n], [n, c]])
+    t = centre - linear @ np.array([width / 2, height / 2])
+    return np.hstack([linear, t[:, None]])
 
 
 # --------------------------------------------------------------------------
@@ -351,12 +427,20 @@ class MemeOverlay:
         if cutout is None:
             return False
         height, width = frame.shape[:2]
-        found = live_points(detections, cutout, width, height)
-        if found is None:
-            return False
-        dst, live_visible = found
-        usable = cutout.visible & live_visible
-        matrix = fit_similarity(cutout.points[usable], dst[usable])
+        if cutout.points is None:  # acted meme: fit it to your anchor's box
+            box = live_anchor_box(detections, cutout.anchor, width, height)
+            if box is None:
+                return False
+            centre, size, angle = box
+            h, w = cutout.frames[0].shape[:2]
+            matrix = box_transform(w, h, centre, size * ACTED_SIZE[cutout.anchor], angle)
+        else:
+            found = live_points(detections, cutout, width, height)
+            if found is None:
+                return False
+            dst, live_visible = found
+            usable = cutout.visible & live_visible
+            matrix = fit_similarity(cutout.points[usable], dst[usable])
         if matrix is None or not MIN_SCALE < transform_scale(matrix) < MAX_SCALE:
             return False
 

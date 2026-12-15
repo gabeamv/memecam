@@ -314,6 +314,18 @@ def load_reference(memes_dir: Path, meme_id: str, source: str) -> Detections | N
     return None if is_empty(detections) else detections
 
 
+def save_acted(memes_dir: Path, meme_id: str, detections: Detections) -> None:
+    """Store your recorded pose as the meme's reference, and switch the meme
+    to source "acted" in memes.json so that the library uses it (and a
+    build never overwrites it)."""
+    config = load_config(memes_dir)
+    if meme_id not in config:
+        raise KeyError(f"{meme_id} is not in {CONFIG_NAME}. Run: python -m memecam.library")
+    save_reference(memes_dir, meme_id, detections, "acted")
+    config[meme_id]["source"] = "acted"
+    save_config(memes_dir, config)
+
+
 # --------------------------------------------------------------------------
 # Loading and building
 # --------------------------------------------------------------------------
