@@ -29,6 +29,12 @@
     "source": "acted",
     "anchor": "auto"
   },
+  "hamster_tounge_out": {
+    "name": "Hamster Tounge Out",
+    "file": "hamster_tounge_out.JPG",
+    "source": "acted",
+    "anchor": "auto"
+  },
   "hide_the_pain_harold": {
     "name": "Hide The Pain Harold",
     "file": "hide_the_pain_harold.jpg",

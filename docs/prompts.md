@@ -360,3 +360,36 @@ to the photo reference.
 > commit and push step 5
 
 *Outcome:* Committed step 5 (act-it-out) and pushed it to `origin/main`.
+
+**45.**
+> is this project scalable for adding your own custom pictures. i have this hamster tounge out meme that i want to add
+
+*Outcome:* Explained the add-a-meme workflow (drop the file in, build, act
+it out) and how it scales. Noted that MediaPipe's blendshapes have no
+`tongueOut`, so the mouth shape is what gets matched.
+
+**46.**
+> what does --preview do
+
+*Outcome:* Explained the annotated previews in `memes/preview/`.
+
+**47.**
+> where is the model located
+
+*Outcome:* Explained that the MediaPipe models are in `models/` (gitignored,
+downloaded by script) and that MemeCam has no trained model of its own
+until stage 2.
+
+**48.**
+> already added the hamster meme, what next
+
+*Outcome:* Confirmed 15 of 15 memes are ready: the user acted the hamster
+and the 4 cartoons, and the uppercase `.JPG` is still gitignored. Flagged
+that Mocking Spongebob was recorded with 2 hands, the name typo, and an
+optional crop.
+
+**49.**
+> commit and push the recordings
+
+*Outcome:* Committed the user's acted references and the hamster meme entry,
+and pushed them.
